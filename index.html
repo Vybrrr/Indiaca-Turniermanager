@@ -1,19 +1,22 @@
 <!-- 
     ========================================================================
-    VERSION: 6.7
+    VERSION: 6.8
     PROJEKT: Turnier & Vereinsmanager (Supabase Cloud Backend)
     BESCHREIBUNG: Trainings- & Eventmanagement für Teams (Zukunftsfilter,
                   Coach/Vertreter-Rechte, 👍/👎-Abstimmung, 3 Gruppen,
                   Textkommentare & generische E-Mail-Benachrichtigung)
                   + Sportarten-Zuordnung für Vereine (Vereinsabteilungen)
+                  + Vereinsauswahl im Team-Formular auf eigene Vereine begrenzt
     ========================================================================
 -->
+
+
 <!DOCTYPE html>
 <html lang="de" class="light">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Turnier Manager - v6.7</title>
+    <title>Turnier Manager - v6.8</title>
     <link rel="icon" type="image/x-icon" href="./favicon.ico">
     <!-- Tailwind CSS CDN -->
     <script src="https://cdn.tailwindcss.com"></script>
@@ -46,7 +49,7 @@
             <button onclick="openModal('privacy')" class="hover:underline">Privacy Policy</button>
             <span>•</span>
             <button onclick="openModal('imprint')" class="hover:underline">Impressum</button>
-            <span class="text-[11px] font-semibold text-brand-600 dark:text-brand-400">v6.7</span>
+            <span class="text-[11px] font-semibold text-brand-600 dark:text-brand-400">v6.8</span>
         </div>
         <p class="mt-1">© 2026 Indiaca Turnier Manager</p>
     </footer>
@@ -120,115 +123,69 @@
                 </button>
             `;
         }
+// =========================================================================
+// PROZESSSCHRITT S-1: SPORTARTEN & VEREINSABTEILUNGEN LADEN (v6.7)
+// =========================================================================
+// In `state` ergänzen:
+// sports: [],
+// clubSports: [],
+// clubSportFilter: 'all'
 
-        // =====================================================================
-        // PROZESSSCHRITT S-1: SPORTARTEN & VEREINSABTEILUNGEN LADEN (v6.7)
-        // =====================================================================
-        async function loadSportsAndClubSports() {
-            const [{ data: sportsRows, error: sportsErr }, { data: clubSportRows, error: csErr }] = await Promise.all([
-                supabaseClient.from('sports').select('*').order('name', { ascending: true }),
-                supabaseClient.from('club_sports').select('*')
-            ]);
+async function loadSportsAndClubSports() {
+    const [{ data: sportsRows, error: sportsErr }, { data: clubSportRows, error: csErr }] = await Promise.all([
+        supabaseClient.from('sports').select('*').order('name', { ascending: true }),
+        supabaseClient.from('club_sports').select('*')
+    ]);
 
-            if (!sportsErr && sportsRows) state.sports = sportsRows;
-            if (!csErr && clubSportRows) state.clubSports = clubSportRows;
-        }
+    if (!sportsErr && sportsRows) state.sports = sportsRows;
+    if (!csErr && clubSportRows) state.clubSports = clubSportRows;
+}
 
-        function getClubSports(clubId) {
-            const sportIds = state.clubSports
-                .filter(cs => cs.club_id === clubId)
-                .map(cs => cs.sport_id);
+function getClubSports(clubId) {
+    const sportIds = state.clubSports
+        .filter(cs => cs.club_id === clubId)
+        .map(cs => cs.sport_id);
 
-            return state.sports.filter(s => sportIds.includes(s.id));
-        }
+    return state.sports.filter(s => sportIds.includes(s.id));
+}
 
-        function isClubManagerByEmail(club) {
-            if (!state.currentUser || !club || !Array.isArray(club.managers)) return false;
-            const emailLower = state.currentUser.email.toLowerCase();
-            return club.managers.some(m => String(m).toLowerCase() === emailLower);
-        }
+function isClubManagerByEmail(club) {
+    if (!state.currentUser || !club || !Array.isArray(club.managers)) return false;
+    const emailLower = state.currentUser.email.toLowerCase();
+    return club.managers.some(m => String(m).toLowerCase() === emailLower);
+}
 
-        // =====================================================================
-        // PROZESSSCHRITT S-2: SPORTART EINEM VEREIN ZUORDNEN / ENTFERNEN
-        // =====================================================================
-        async function toggleClubSportAssignment(clubId, sportId, isAssigned) {
-            const club = state.clubs.find(c => c.id === clubId);
-            if (!isClubManagerByEmail(club)) {
-                return alert("Nur Vereinsmanager dürfen die Sportarten dieses Vereins ändern.");
-            }
+// =========================================================================
+// PROZESSSCHRITT S-2: SPORTART EINEM VEREIN ZUORDNEN / ENTFERNEN
+// =========================================================================
+async function toggleClubSportAssignment(clubId, sportId, isAssigned) {
+    const club = state.clubs.find(c => c.id === clubId);
+    if (!isClubManagerByEmail(club)) {
+        return alert("Nur Vereinsmanager dürfen die Sportarten dieses Vereins ändern.");
+    }
 
-            let dbError = null;
-            if (isAssigned) {
-                const { error } = await supabaseClient
-                    .from('club_sports')
-                    .upsert([{ club_id: clubId, sport_id: sportId }], { onConflict: 'club_id,sport_id' });
-                dbError = error;
-            } else {
-                const { error } = await supabaseClient
-                    .from('club_sports')
-                    .delete()
-                    .eq('club_id', clubId)
-                    .eq('sport_id', sportId);
-                dbError = error;
-            }
+    let dbError = null;
+    if (isAssigned) {
+        const { error } = await supabaseClient
+            .from('club_sports')
+            .upsert([{ club_id: clubId, sport_id: sportId }], { onConflict: 'club_id,sport_id' });
+        dbError = error;
+    } else {
+        const { error } = await supabaseClient
+            .from('club_sports')
+            .delete()
+            .eq('club_id', clubId)
+            .eq('sport_id', sportId);
+        dbError = error;
+    }
 
-            if (dbError) {
-                return alert("Sportart-Zuordnung konnte nicht gespeichert werden: " + dbError.message);
-            }
+    if (dbError) {
+        return alert("Sportart-Zuordnung konnte nicht gespeichert werden: " + dbError.message);
+    }
 
-            await loadSportsAndClubSports();
-            render();
-        }
-
-        // =====================================================================
-        // PROZESSSCHRITT S-3: UI FÜR SPORTARTEN-ZUORDNUNG AM VEREIN (v6.7)
-        // =====================================================================
-        function renderClubSportsBadges(clubId) {
-            const assigned = getClubSports(clubId);
-            if (assigned.length === 0) {
-                return `<p class="text-[11px] text-gray-400 italic">Sportarten: Noch keine zugeordnet</p>`;
-            }
-            return `
-                <div class="flex flex-wrap items-center gap-1.5 pt-1">
-                    <span class="text-[11px] font-semibold text-gray-500">Sportarten:</span>
-                    ${assigned.map(s => `
-                        <span class="text-[11px] px-2 py-0.5 rounded-full bg-brand-50 dark:bg-gray-700 text-brand-700 dark:text-brand-300 border border-brand-200 dark:border-gray-600 font-medium">
-                            ${s.icon ? `${s.icon} ` : ''}${s.name}
-                        </span>
-                    `).join('')}
-                </div>
-            `;
-        }
-
-        function renderClubSportsManagerControls(club) {
-            if (!isClubManagerByEmail(club) || state.sports.length === 0) return '';
-
-            const assignedIds = state.clubSports
-                .filter(cs => cs.club_id === club.id)
-                .map(cs => cs.sport_id);
-
-            return `
-                <div class="bg-gray-50 dark:bg-gray-700/40 p-3 rounded-xl border border-gray-200 dark:border-gray-700 space-y-2">
-                    <p class="text-xs font-bold text-gray-700 dark:text-gray-200">Vereinsabteilungen / Sportarten zuordnen:</p>
-                    <div class="flex flex-wrap gap-2">
-                        ${state.sports.map(sport => {
-                            const checked = assignedIds.includes(sport.id);
-                            return `
-                                <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs cursor-pointer transition ${
-                                    checked
-                                        ? 'bg-brand-600 text-white border-brand-600 font-medium'
-                                        : 'bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-200 border-gray-300 dark:border-gray-600'
-                                }">
-                                    <input type="checkbox" ${checked ? 'checked' : ''} onchange="toggleClubSportAssignment('${club.id}', '${sport.id}', this.checked)" class="rounded">
-                                    <span>${sport.icon ? `${sport.icon} ` : ''}${sport.name}</span>
-                                </label>
-                            `;
-                        }).join('')}
-                    </div>
-                </div>
-            `;
-        }
-
+    await loadSportsAndClubSports();
+    render();
+}
         // =====================================================================
         // PROZESSSCHRITT 2: DATENLADEN, ROLLEN & SORTIER-HILFSFUNKTIONEN
         // =====================================================================
@@ -479,7 +436,6 @@
                                 <p class="text-xs text-gray-500">📍 ${c.zip_code || '-'} ${c.city || ''}</p>
                                 ${c.website_url ? `<p class="text-xs"><a href="${c.website_url}" target="_blank" rel="noopener noreferrer" class="text-brand-600 hover:underline">🌐 Vereins-Homepage</a></p>` : ''}
                                 <p class="text-[11px] text-gray-500">Manager: ${(c.managers || []).map(m => getNickname(m)).join(', ') || '-'}</p>
-                                ${renderClubSportsBadges(c.id)}
                             </div>
                         </div>
                         <div>
@@ -1031,9 +987,17 @@
             `;
         }
 
+// =====================================================================
+// PROZESSSCHRITT T-1: TEAM-FORMULAR (NUR EIGENE VEREINE AUSWÄHLBAR, v6.8)
+// =====================================================================
         function renderTeamFormScreen() {
             const isEdit = state.activeTeamId !== null;
             const team = isEdit ? state.teams.find(t => t.id === state.activeTeamId) : { name: '', description: '', club_id: '' };
+
+            // Nur Vereine anzeigen, in denen der Nutzer Mitglied oder Manager ist
+            const selectableClubs = getSortedClubs(
+                state.clubs.filter(c => isUserClubMemberOrManager(c) || (isEdit && c.id === team.club_id))
+            );
 
             return `
                 <div class="space-y-6 w-full">
@@ -1050,10 +1014,10 @@
                                     <input type="text" id="team-desc" value="${team.description || ''}" class="w-full px-4 py-2 border rounded-xl dark:bg-gray-700 text-sm">
                                 </div>
                                 <div>
-                                    <label class="block text-xs font-semibold mb-1">Zugeordneter Verein</label>
+                                    <label class="block text-xs font-semibold mb-1">Zugeordneter Verein (nur deine Vereine)</label>
                                     <select id="team-club-id" required class="w-full px-4 py-2 border rounded-xl dark:bg-gray-700 text-sm">
                                         <option value="">Bitte Verein wählen...</option>
-                                        ${state.clubs.map(c => `
+                                        ${selectableClubs.map(c => `
                                             <option value="${c.id}" ${team.club_id === c.id ? 'selected' : ''}>${c.name}</option>
                                         `).join('')}
                                     </select>
@@ -1077,6 +1041,55 @@
                 (t.deputy_coaches && t.deputy_coaches.some(dc => dc.toLowerCase() === myEmailLower)) ||
                 (t.members && t.members.some(m => m.toLowerCase() === myEmailLower))
             );
+
+// =========================================================================
+// PROZESSSCHRITT S-3: UI FÜR SPORTARTEN-ZUORDNUNG AM VEREIN (v6.7)
+// =========================================================================
+function renderClubSportsBadges(clubId) {
+    const assigned = getClubSports(clubId);
+    if (assigned.length === 0) {
+        return `<p class="text-[11px] text-gray-400 italic">Sportarten: Noch keine zugeordnet</p>`;
+    }
+    return `
+        <div class="flex flex-wrap items-center gap-1.5 pt-1">
+            <span class="text-[11px] font-semibold text-gray-500">Sportarten:</span>
+            ${assigned.map(s => `
+                <span class="text-[11px] px-2 py-0.5 rounded-full bg-brand-50 dark:bg-gray-700 text-brand-700 dark:text-brand-300 border border-brand-200 dark:border-gray-600 font-medium">
+                    ${s.icon ? `${s.icon} ` : ''}${s.name}
+                </span>
+            `).join('')}
+        </div>
+    `;
+}
+
+function renderClubSportsManagerControls(club) {
+    if (!isClubManagerByEmail(club) || state.sports.length === 0) return '';
+
+    const assignedIds = state.clubSports
+        .filter(cs => cs.club_id === club.id)
+        .map(cs => cs.sport_id);
+
+    return `
+        <div class="bg-gray-50 dark:bg-gray-700/40 p-3 rounded-xl border border-gray-200 dark:border-gray-700 space-y-2">
+            <p class="text-xs font-bold text-gray-700 dark:text-gray-200">Vereinsabteilungen / Sportarten zuordnen:</p>
+            <div class="flex flex-wrap gap-2">
+                ${state.sports.map(sport => {
+                    const checked = assignedIds.includes(sport.id);
+                    return `
+                        <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs cursor-pointer transition ${
+                            checked
+                                ? 'bg-brand-600 text-white border-brand-600 font-medium'
+                                : 'bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-200 border-gray-300 dark:border-gray-600'
+                        }">
+                            <input type="checkbox" ${checked ? 'checked' : ''} onchange="toggleClubSportAssignment('${club.id}', '${sport.id}', this.checked)" class="rounded">
+                            <span>${sport.icon ? `${sport.icon} ` : ''}${sport.name}</span>
+                        </label>
+                    `;
+                }).join('')}
+            </div>
+        </div>
+    `;
+}
 
             return `
                 <div class="space-y-6 w-full">
@@ -1106,7 +1119,6 @@
                                                         ${c.website_url ? `<p class="text-xs"><a href="${c.website_url}" target="_blank" rel="noopener noreferrer" class="text-brand-600 hover:underline">${c.website_url}</a></p>` : ''}
                                                         <p class="text-[11px] text-brand-600 mt-0.5">Manager: ${(c.managers || []).map(m => getNickname(m)).join(', ')}</p>
                                                         <p class="text-[11px] text-gray-500">Mitglieder: ${(c.members || []).map(m => getNickname(m)).join(', ') || 'Keine'}</p>
-                                                        ${renderClubSportsBadges(c.id)}
                                                     </div>
                                                 </div>
                                                 <div class="flex flex-wrap items-center gap-2">
@@ -1118,7 +1130,6 @@
                                                     ` : ''}
                                                 </div>
                                             </div>
-                                            ${renderClubSportsManagerControls(c)}
                                             ${isManager && pendingMembers.length > 0 ? `
                                                 <div class="bg-amber-50 dark:bg-amber-900/20 p-3 rounded-lg border border-amber-200 dark:border-amber-800 space-y-2">
                                                     <p class="text-xs font-bold text-amber-800 dark:text-amber-300">Offene Beitrittsanfragen (${pendingMembers.length}):</p>
@@ -1442,8 +1453,14 @@
             render();
         }
 
+// =====================================================================
+// // PROZESSSCHRITT T-2: TEAM-FORMULAR ÖFFNEN & SPEICHERN ABSICHERN (v6.8)
+// =====================================================================
         function openTeamForm(teamId) {
-            if (!teamId && state.clubs.length === 0) return alert("Du musst zuerst einen Verein anlegen!");
+            const ownClubs = state.clubs.filter(c => isUserClubMemberOrManager(c));
+            if (!teamId && ownClubs.length === 0) {
+                return alert("Du musst zuerst Mitglied oder Manager in einem Verein sein, um ein Team anzulegen!");
+            }
             state.activeTeamId = teamId;
             state.currentScreen = 'edit-team';
             render();
@@ -1518,6 +1535,17 @@
             const name = document.getElementById('team-name').value;
             const description = document.getElementById('team-desc').value;
             const club_id = document.getElementById('team-club-id').value;
+
+            const selectedClub = state.clubs.find(c => c.id === club_id);
+            const existingTeam = state.activeTeamId ? state.teams.find(t => t.id === state.activeTeamId) : null;
+            const isAllowedClub = selectedClub && (
+                isUserClubMemberOrManager(selectedClub) ||
+                (existingTeam && existingTeam.club_id === club_id)
+            );
+
+            if (!isAllowedClub) {
+                return alert("Du kannst Teams nur Vereinen zuordnen, bei denen du Mitglied bist.");
+            }
 
             if (state.activeTeamId) {
                 await supabaseClient.from('teams').update({ name, description, club_id }).eq('id', state.activeTeamId);
