@@ -1,22 +1,22 @@
 <!-- 
     ========================================================================
-    VERSION: 6.8
+    VERSION: 6.9
     PROJEKT: Turnier & Vereinsmanager (Supabase Cloud Backend)
     BESCHREIBUNG: Trainings- & Eventmanagement für Teams (Zukunftsfilter,
                   Coach/Vertreter-Rechte, 👍/👎-Abstimmung, 3 Gruppen,
                   Textkommentare & generische E-Mail-Benachrichtigung)
                   + Sportarten-Zuordnung für Vereine (Vereinsabteilungen)
                   + Vereinsauswahl im Team-Formular auf eigene Vereine begrenzt
+                  + Sportart-Auswahl (1 Sportart) pro Team (teams.sport_id)
     ========================================================================
 -->
-
 
 <!DOCTYPE html>
 <html lang="de" class="light">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Turnier Manager - v6.8</title>
+    <title>Turnier Manager - v6.9</title>
     <link rel="icon" type="image/x-icon" href="./favicon.ico">
     <!-- Tailwind CSS CDN -->
     <script src="https://cdn.tailwindcss.com"></script>
@@ -49,7 +49,7 @@
             <button onclick="openModal('privacy')" class="hover:underline">Privacy Policy</button>
             <span>•</span>
             <button onclick="openModal('imprint')" class="hover:underline">Impressum</button>
-            <span class="text-[11px] font-semibold text-brand-600 dark:text-brand-400">v6.8</span>
+            <span class="text-[11px] font-semibold text-brand-600 dark:text-brand-400">v6.9</span>
         </div>
         <p class="mt-1">© 2026 Indiaca Turnier Manager</p>
     </footer>
@@ -1090,7 +1090,23 @@ function renderClubSportsManagerControls(club) {
         </div>
     `;
 }
+// =====================================================================
+// PROZESSSCHRITT S-4: SPORTART EINES TEAMS AUSLESEN & ANZEIGEN (v6.9)
+// =====================================================================
+        function getTeamSport(team) {
+            if (!team || !team.sport_id) return null;
+            return state.sports.find(s => s.id === team.sport_id) || null;
+        }
 
+        function renderTeamSportBadge(team) {
+            const sport = getTeamSport(team);
+            if (!sport) return '';
+            return `
+                <span class="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full bg-brand-50 dark:bg-gray-700 text-brand-700 dark:text-brand-300 border border-brand-200 dark:border-gray-600 font-medium">
+                    ${sport.icon ? `${sport.icon} ` : ''}${sport.name}
+                </span>
+            `;
+        }
             return `
                 <div class="space-y-6 w-full">
                     ${renderAppHeader('Vereine & Teams verwalten', true)}
