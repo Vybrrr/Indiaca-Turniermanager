@@ -1,6 +1,6 @@
 <!-- 
     ========================================================================
-    VERSION: 6.9
+    VERSION: 6.11
     PROJEKT: Turnier & Vereinsmanager (Supabase Cloud Backend)
     BESCHREIBUNG: Trainings- & Eventmanagement für Teams (Zukunftsfilter,
                   Coach/Vertreter-Rechte, 👍/👎-Abstimmung, 3 Gruppen,
@@ -8,15 +8,16 @@
                   + Sportarten-Zuordnung für Vereine (Vereinsabteilungen)
                   + Vereinsauswahl im Team-Formular auf eigene Vereine begrenzt
                   + Sportart-Auswahl (1 Sportart) pro Team (teams.sport_id)
+                  + Code-Bereinigung, Syntax-Fix & strukturierte Kommentare
+                  + Sportart-Filter auf der Startseite ("Vereine entdecken")
     ========================================================================
 -->
-
 <!DOCTYPE html>
 <html lang="de" class="light">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Turnier Manager - v6.9</title>
+    <title>Turnier Manager - v6.11</title>
     <link rel="icon" type="image/x-icon" href="./favicon.ico">
     <!-- Tailwind CSS CDN -->
     <script src="https://cdn.tailwindcss.com"></script>
@@ -49,7 +50,7 @@
             <button onclick="openModal('privacy')" class="hover:underline">Privacy Policy</button>
             <span>•</span>
             <button onclick="openModal('imprint')" class="hover:underline">Impressum</button>
-            <span class="text-[11px] font-semibold text-brand-600 dark:text-brand-400">v6.9</span>
+            <span class="text-[11px] font-semibold text-brand-600 dark:text-brand-400">v6.11</span>
         </div>
         <p class="mt-1">© 2026 Indiaca Turnier Manager</p>
     </footer>
@@ -64,17 +65,19 @@
 
     <script>
         // =====================================================================
-        // PROZESSSCHRITT 1: KONFIGURATION, INITIAL STATE & THEME-STEUERUNG
+        // PROZESSSCHRITT 1: SUPABASE-KONFIGURATION, GLOBALER STATE & THEME
         // =====================================================================
         const SUPABASE_URL = 'https://tmwbxykmzmhoszmvxpxe.supabase.co';
         const SUPABASE_ANON_KEY = 'sb_publishable_LEgAIw7A8z6Ad773wrfetw_b2Z0NruV';
 
         const supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
+        // Zentraler Anwendungszustand (Navigation, Sortierung & gecachte Datenbank-Tabellen)
         let state = {
             currentScreen: 'loading', // 'auth', 'main', 'tournaments', 'create-tournament', 'detail-tournament', 'profile', 'clubs-teams', 'edit-club', 'edit-team', 'team-events', 'edit-team-event'
-            clubSortBy: 'name', // 'name' | 'city' | 'zip'
-            clubSortDir: 'asc', // 'asc' | 'desc'
+            clubSortBy: 'name',          // 'name' | 'city' | 'zip'
+            clubSortDir: 'asc',          // 'asc' | 'desc'
+            clubSportFilter: 'all',      // 'all' | <sport_id>
             currentUser: null,
             activeTournamentId: null,
             activeClubId: null,
@@ -92,6 +95,7 @@
             clubSports: []
         };
 
+        // Vordefinierte SVG-Avatare für Benutzerprofile
         const AVATARS = [
             '<svg class="w-full h-full text-brand-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><path d="M15 2.1c-1.4 1.8-1.4 4 0 5.8"/><path d="M9 21.9c1.4-1.8 1.4-4 0-5.8"/><path d="M2.1 15c1.8-1.4 4-1.4 5.8 0"/><path d="M21.9 9c-1.8 1.4-4 1.4-5.8 0"/></svg>',
             '<svg class="w-full h-full text-emerald-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M20 6h-8m0 0H4M12 6v14"/><path d="M4 10h16"/><path d="M4 14h16"/><path d="M4 18h16"/></svg>',
@@ -104,6 +108,7 @@
             '<svg class="w-full h-full text-orange-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg>'
         ];
 
+        // Setzt die Tailwind-Dark-Mode-Klasse und speichert die Einstellung lokal
         function applyTheme() {
             if (state.darkMode) document.documentElement.classList.add('dark');
             else document.documentElement.classList.remove('dark');
@@ -123,71 +128,135 @@
                 </button>
             `;
         }
-// =========================================================================
-// PROZESSSCHRITT S-1: SPORTARTEN & VEREINSABTEILUNGEN LADEN (v6.7)
-// =========================================================================
-// In `state` ergänzen:
-// sports: [],
-// clubSports: [],
-// clubSportFilter: 'all'
 
-async function loadSportsAndClubSports() {
-    const [{ data: sportsRows, error: sportsErr }, { data: clubSportRows, error: csErr }] = await Promise.all([
-        supabaseClient.from('sports').select('*').order('name', { ascending: true }),
-        supabaseClient.from('club_sports').select('*')
-    ]);
-
-    if (!sportsErr && sportsRows) state.sports = sportsRows;
-    if (!csErr && clubSportRows) state.clubSports = clubSportRows;
-}
-
-function getClubSports(clubId) {
-    const sportIds = state.clubSports
-        .filter(cs => cs.club_id === clubId)
-        .map(cs => cs.sport_id);
-
-    return state.sports.filter(s => sportIds.includes(s.id));
-}
-
-function isClubManagerByEmail(club) {
-    if (!state.currentUser || !club || !Array.isArray(club.managers)) return false;
-    const emailLower = state.currentUser.email.toLowerCase();
-    return club.managers.some(m => String(m).toLowerCase() === emailLower);
-}
-
-// =========================================================================
-// PROZESSSCHRITT S-2: SPORTART EINEM VEREIN ZUORDNEN / ENTFERNEN
-// =========================================================================
-async function toggleClubSportAssignment(clubId, sportId, isAssigned) {
-    const club = state.clubs.find(c => c.id === clubId);
-    if (!isClubManagerByEmail(club)) {
-        return alert("Nur Vereinsmanager dürfen die Sportarten dieses Vereins ändern.");
-    }
-
-    let dbError = null;
-    if (isAssigned) {
-        const { error } = await supabaseClient
-            .from('club_sports')
-            .upsert([{ club_id: clubId, sport_id: sportId }], { onConflict: 'club_id,sport_id' });
-        dbError = error;
-    } else {
-        const { error } = await supabaseClient
-            .from('club_sports')
-            .delete()
-            .eq('club_id', clubId)
-            .eq('sport_id', sportId);
-        dbError = error;
-    }
-
-    if (dbError) {
-        return alert("Sportart-Zuordnung konnte nicht gespeichert werden: " + dbError.message);
-    }
-
-    await loadSportsAndClubSports();
-    render();
-}
         // =====================================================================
-        // PROZESSSCHRITT 2: DATENLADEN, ROLLEN & SORTIER-HILFSFUNKTIONEN
+        // PROZESSSCHRITT 2: SPORTARTEN- & VEREINSABTEILUNGS-LOGIK
+        // =====================================================================
+
+        // Lädt alle verfügbaren Sportarten (sports) und Vereins-Zuordnungen (club_sports)
+        async function loadSportsAndClubSports() {
+            const [{ data: sportsRows, error: sportsErr }, { data: clubSportRows, error: csErr }] = await Promise.all([
+                supabaseClient.from('sports').select('*').order('name', { ascending: true }),
+                supabaseClient.from('club_sports').select('*')
+            ]);
+
+            if (!sportsErr && sportsRows) state.sports = sportsRows;
+            if (!csErr && clubSportRows) state.clubSports = clubSportRows;
+        }
+
+        // Liefert alle Sportarten-Objekte, die einem bestimmten Verein zugeordnet sind
+        function getClubSports(clubId) {
+            const sportIds = state.clubSports
+                .filter(cs => cs.club_id === clubId)
+                .map(cs => cs.sport_id);
+
+            return state.sports.filter(s => sportIds.includes(s.id));
+        }
+
+        // Liefert das Sportart-Objekt für ein Team (teams.sport_id)
+        function getTeamSport(team) {
+            if (!team || !team.sport_id) return null;
+            return state.sports.find(s => s.id === team.sport_id) || null;
+        }
+
+        // Prüft, ob der aktuelle Nutzer Vereinsmanager des übergebenen Vereins ist
+        function isClubManagerByEmail(club) {
+            if (!state.currentUser || !club || !Array.isArray(club.managers)) return false;
+            const emailLower = state.currentUser.email.toLowerCase();
+            return club.managers.some(m => String(m).toLowerCase() === emailLower);
+        }
+
+        // Ordnet einem Verein eine Sportart zu oder entfernt sie (nur für Vereinsmanager)
+        async function toggleClubSportAssignment(clubId, sportId, isAssigned) {
+            const club = state.clubs.find(c => c.id === clubId);
+            if (!isClubManagerByEmail(club)) {
+                return alert("Nur Vereinsmanager dürfen die Sportarten dieses Vereins ändern.");
+            }
+
+            let dbError = null;
+            if (isAssigned) {
+                const { error } = await supabaseClient
+                    .from('club_sports')
+                    .upsert([{ club_id: clubId, sport_id: sportId }], { onConflict: 'club_id,sport_id' });
+                dbError = error;
+            } else {
+                const { error } = await supabaseClient
+                    .from('club_sports')
+                    .delete()
+                    .eq('club_id', clubId)
+                    .eq('sport_id', sportId);
+                dbError = error;
+            }
+
+            if (dbError) {
+                return alert("Sportart-Zuordnung konnte nicht gespeichert werden: " + dbError.message);
+            }
+
+            await loadSportsAndClubSports();
+            render();
+        }
+
+        // Rendert die Sportart-Badges eines Vereins
+        function renderClubSportsBadges(clubId) {
+            const assigned = getClubSports(clubId);
+            if (assigned.length === 0) {
+                return `<p class="text-[11px] text-gray-400 italic">Sportarten: Noch keine zugeordnet</p>`;
+            }
+            return `
+                <div class="flex flex-wrap items-center gap-1.5 pt-1">
+                    <span class="text-[11px] font-semibold text-gray-500">Sportarten:</span>
+                    ${assigned.map(s => `
+                        <span class="text-[11px] px-2 py-0.5 rounded-full bg-brand-50 dark:bg-gray-700 text-brand-700 dark:text-brand-300 border border-brand-200 dark:border-gray-600 font-medium">
+                            ${s.icon ? `${s.icon} ` : ''}${s.name}
+                        </span>
+                    `).join('')}
+                </div>
+            `;
+        }
+
+        // Rendert die Checkbox-Auswahl für Vereinsabteilungen (nur für Vereinsmanager sichtbar)
+        function renderClubSportsManagerControls(club) {
+            if (!isClubManagerByEmail(club) || state.sports.length === 0) return '';
+
+            const assignedIds = state.clubSports
+                .filter(cs => cs.club_id === club.id)
+                .map(cs => cs.sport_id);
+
+            return `
+                <div class="bg-gray-50 dark:bg-gray-700/40 p-3 rounded-xl border border-gray-200 dark:border-gray-700 space-y-2">
+                    <p class="text-xs font-bold text-gray-700 dark:text-gray-200">Vereinsabteilungen / Sportarten zuordnen:</p>
+                    <div class="flex flex-wrap gap-2">
+                        ${state.sports.map(sport => {
+                            const checked = assignedIds.includes(sport.id);
+                            return `
+                                <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs cursor-pointer transition ${
+                                    checked
+                                        ? 'bg-brand-600 text-white border-brand-600 font-medium'
+                                        : 'bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-200 border-gray-300 dark:border-gray-600'
+                                }">
+                                    <input type="checkbox" ${checked ? 'checked' : ''} onchange="toggleClubSportAssignment('${club.id}', '${sport.id}', this.checked)" class="rounded">
+                                    <span>${sport.icon ? `${sport.icon} ` : ''}${sport.name}</span>
+                                </label>
+                            `;
+                        }).join('')}
+                    </div>
+                </div>
+            `;
+        }
+
+        // Rendert das Sportart-Badge eines einzelnen Teams
+        function renderTeamSportBadge(team) {
+            const sport = getTeamSport(team);
+            if (!sport) return '';
+            return `
+                <span class="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full bg-brand-50 dark:bg-gray-700 text-brand-700 dark:text-brand-300 border border-brand-200 dark:border-gray-600 font-medium">
+                    ${sport.icon ? `${sport.icon} ` : ''}${sport.name}
+                </span>
+            `;
+        }
+
+        // =====================================================================
+        // PROZESSSCHRITT 3: APP-INITIALISIERUNG, DATENLADEN & BERECHTIGUNGEN
         // =====================================================================
         async function initApp() {
             applyTheme();
@@ -216,6 +285,7 @@ async function toggleClubSportAssignment(clubId, sportId, isAssigned) {
             render();
         }
 
+        // Lädt oder erstellt das Benutzerprofil aus der Tabelle `profiles`
         async function loadUserData(authUser) {
             let { data: profile } = await supabaseClient.from('profiles').select('*').eq('id', authUser.id).single();
             if (!profile) {
@@ -237,6 +307,7 @@ async function toggleClubSportAssignment(clubId, sportId, isAssigned) {
             state.profiles = data || [];
         }
 
+        // Löst eine E-Mail-Adresse auf den hinterlegten Nickname auf
         function getNickname(email) {
             if (!email) return '';
             const p = state.profiles.find(item => (item.email || '').toLowerCase() === email.toLowerCase());
@@ -264,6 +335,7 @@ async function toggleClubSportAssignment(clubId, sportId, isAssigned) {
             state.eventComments = commentsData || [];
         }
 
+        // Berechtigungsprüfung: Turniere dürfen nur ClubManager oder TeamCoaches erstellen
         function canCreateTournament() {
             if (!state.currentUser) return false;
             const email = state.currentUser.email.toLowerCase();
@@ -272,6 +344,7 @@ async function toggleClubSportAssignment(clubId, sportId, isAssigned) {
             return isClubManager || isTeamCoach;
         }
 
+        // Prüft, ob der aktuelle Nutzer Mitglied oder Manager im Verein ist
         function isUserClubMemberOrManager(club) {
             if (!state.currentUser || !club) return false;
             const email = state.currentUser.email.toLowerCase();
@@ -285,6 +358,7 @@ async function toggleClubSportAssignment(clubId, sportId, isAssigned) {
             return Array.isArray(team.coaches) && team.coaches.some(co => co.toLowerCase() === email);
         }
 
+        // Coaches und deren Stellvertreter dürfen Team-Termine verwalten
         function canManageTeamEvents(team) {
             if (!state.currentUser || !team) return false;
             const email = state.currentUser.email.toLowerCase();
@@ -293,6 +367,7 @@ async function toggleClubSportAssignment(clubId, sportId, isAssigned) {
             return isCoach || isDeputy;
         }
 
+        // Liefert alle E-Mail-Adressen eines Teams (Coaches, Stellvertreter & Mitglieder) ohne Duplikate
         function getTeamRosterEmails(team) {
             const set = new Set([
                 ...(team.coaches || []),
@@ -302,6 +377,7 @@ async function toggleClubSportAssignment(clubId, sportId, isAssigned) {
             return Array.from(set);
         }
 
+        // Sortiert eine Vereinsliste nach Name, Stadt oder PLZ
         function getSortedClubs(clubList) {
             const factor = state.clubSortDir === 'asc' ? 1 : -1;
             return [...clubList].sort((a, b) => {
@@ -330,6 +406,25 @@ async function toggleClubSportAssignment(clubId, sportId, isAssigned) {
             render();
         }
 
+        // Setzt den aktiven Sportart-Filter auf der Startseite
+        function setClubSportFilter(sportId) {
+            state.clubSportFilter = sportId || 'all';
+            render();
+        }
+
+        // Prüft, ob ein Verein die gewählte Sportart anbietet (über club_sports oder über mindestens ein Team)
+        function clubMatchesSportFilter(club) {
+            if (!state.clubSportFilter || state.clubSportFilter === 'all') return true;
+            const hasClubSport = state.clubSports.some(
+                cs => cs.club_id === club.id && cs.sport_id === state.clubSportFilter
+            );
+            if (hasClubSport) return true;
+            return state.teams.some(
+                t => t.club_id === club.id && t.sport_id === state.clubSportFilter
+            );
+        }
+
+        // Formatiert einen ISO-Zeitstempel für <input type="datetime-local">
         function toDatetimeLocalValue(isoString) {
             if (!isoString) return '';
             const d = new Date(isoString);
@@ -339,7 +434,7 @@ async function toggleClubSportAssignment(clubId, sportId, isAssigned) {
         }
 
         // =====================================================================
-        // PROZESSSCHRITT 3: RENDER-ENGINE & HEADER-KOMPONENTE
+        // PROZESSSCHRITT 4: ZENTRALE RENDER-ENGINE & HEADER-KOMPONENTE
         // =====================================================================
         function render() {
             const app = document.getElementById('app');
@@ -357,10 +452,11 @@ async function toggleClubSportAssignment(clubId, sportId, isAssigned) {
                 case 'create-tournament':
                     app.innerHTML = renderTournamentForm(null);
                     break;
-                case 'detail-tournament':
+                case 'detail-tournament': {
                     const t = state.tournaments.find(item => item.id === state.activeTournamentId);
                     app.innerHTML = renderTournamentForm(t);
                     break;
+                }
                 case 'profile':
                     app.innerHTML = renderProfileScreen();
                     break;
@@ -410,7 +506,7 @@ async function toggleClubSportAssignment(clubId, sportId, isAssigned) {
         }
 
         // =====================================================================
-        // PROZESSSCHRITT 4: VEREINE-HUB (HAUPTSEITE)
+        // PROZESSSCHRITT 5: VEREINE-HUB (STARTSEITE)
         // =====================================================================
         function renderClubCard(c, isOwnSection = false) {
             const isMember = c.members && c.members.includes(state.currentUser.email);
@@ -430,14 +526,13 @@ async function toggleClubSportAssignment(clubId, sportId, isAssigned) {
                             <div class="space-y-1">
                                 <div class="flex items-center gap-2 flex-wrap">
                                     <h3 class="font-bold text-base">${c.name}</h3>
-                                    <span class="font-semibold text-sm">${t.name}</span>
-                                    ${renderTeamSportBadge(t)}
                                     ${isManager ? `<span class="text-[11px] bg-brand-100 text-brand-800 px-2 py-0.5 rounded-full font-medium">Manager</span>` : ''}
                                     ${!isManager && isMember ? `<span class="text-[11px] bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full font-medium">ClubMember</span>` : ''}
                                 </div>
                                 <p class="text-xs text-gray-500">📍 ${c.zip_code || '-'} ${c.city || ''}</p>
                                 ${c.website_url ? `<p class="text-xs"><a href="${c.website_url}" target="_blank" rel="noopener noreferrer" class="text-brand-600 hover:underline">🌐 Vereins-Homepage</a></p>` : ''}
                                 <p class="text-[11px] text-gray-500">Manager: ${(c.managers || []).map(m => getNickname(m)).join(', ') || '-'}</p>
+                                ${renderClubSportsBadges(c.id)}
                             </div>
                         </div>
                         <div>
@@ -465,7 +560,10 @@ async function toggleClubSportAssignment(clubId, sportId, isAssigned) {
                                         return `
                                             <div class="flex flex-wrap justify-between items-center gap-2 bg-gray-50 dark:bg-gray-700/50 p-3 rounded-xl">
                                                 <div>
-                                                    <span class="font-semibold text-sm">${t.name}</span>
+                                                    <div class="flex items-center gap-2 flex-wrap">
+                                                        <span class="font-semibold text-sm">${t.name}</span>
+                                                        ${renderTeamSportBadge(t)}
+                                                    </div>
                                                     <span class="text-xs text-gray-500 block">${t.description || 'Keine Beschreibung'}</span>
                                                     <span class="text-[10px] text-emerald-600">Coach: ${(t.coaches || []).map(co => getNickname(co)).join(', ')}</span>
                                                 </div>
@@ -489,20 +587,42 @@ async function toggleClubSportAssignment(clubId, sportId, isAssigned) {
             `;
         }
 
-        function renderSortControls() {
+        // Rendert die Sportart-Filter-Pills sowie die Sortier-Buttons für die Vereinsliste
+        function renderClubFilterAndSortControls() {
             const arrow = (field) => state.clubSortBy === field ? (state.clubSortDir === 'asc' ? '↑' : '↓') : '↕';
             return `
-                <div class="flex flex-wrap items-center gap-2 text-xs">
-                    <span class="text-gray-500 font-medium">Sortieren:</span>
-                    <button onclick="setClubSort('name')" class="px-3 py-1.5 rounded-xl border ${state.clubSortBy === 'name' ? 'bg-brand-600 text-white border-brand-600' : 'bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700'} font-medium transition">
-                        Name ${arrow('name')}
-                    </button>
-                    <button onclick="setClubSort('city')" class="px-3 py-1.5 rounded-xl border ${state.clubSortBy === 'city' ? 'bg-brand-600 text-white border-brand-600' : 'bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700'} font-medium transition">
-                        Stadt ${arrow('city')}
-                    </button>
-                    <button onclick="setClubSort('zip')" class="px-3 py-1.5 rounded-xl border ${state.clubSortBy === 'zip' ? 'bg-brand-600 text-white border-brand-600' : 'bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700'} font-medium transition">
-                        PLZ ${arrow('zip')}
-                    </button>
+                <div class="bg-white dark:bg-gray-800 p-4 rounded-2xl border border-gray-200 dark:border-gray-700 shadow-sm space-y-3">
+                    <!-- Sportart-Filter -->
+                    <div class="flex flex-wrap items-center gap-2 text-xs">
+                        <span class="text-gray-500 font-medium">Sportart:</span>
+                        <button onclick="setClubSportFilter('all')" class="px-3 py-1.5 rounded-xl border ${state.clubSportFilter === 'all' ? 'bg-brand-600 text-white border-brand-600' : 'bg-gray-50 dark:bg-gray-700 border-gray-200 dark:border-gray-600 hover:border-brand-400'} font-medium transition">
+                            Alle Sportarten
+                        </button>
+                        ${state.sports.map(s => `
+                            <button onclick="setClubSportFilter('${s.id}')" class="px-3 py-1.5 rounded-xl border ${state.clubSportFilter === s.id ? 'bg-brand-600 text-white border-brand-600' : 'bg-gray-50 dark:bg-gray-700 border-gray-200 dark:border-gray-600 hover:border-brand-400'} font-medium transition">
+                                ${s.icon ? `${s.icon} ` : ''}${s.name}
+                            </button>
+                        `).join('')}
+                    </div>
+
+                    <!-- Sortier-Steuerung -->
+                    <div class="flex flex-wrap items-center gap-2 text-xs pt-2 border-t border-gray-100 dark:border-gray-700">
+                        <span class="text-gray-500 font-medium">Sortieren:</span>
+                        <button onclick="setClubSort('name')" class="px-3 py-1.5 rounded-xl border ${state.clubSortBy === 'name' ? 'bg-brand-600 text-white border-brand-600' : 'bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700'} font-medium transition">
+                            Name ${arrow('name')}
+                        </button>
+                        <button onclick="setClubSort('city')" class="px-3 py-1.5 rounded-xl border ${state.clubSortBy === 'city' ? 'bg-brand-600 text-white border-brand-600' : 'bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700'} font-medium transition">
+                            Stadt ${arrow('city')}
+                        </button>
+                        <button onclick="setClubSort('zip')" class="px-3 py-1.5 rounded-xl border ${state.clubSortBy === 'zip' ? 'bg-brand-600 text-white border-brand-600' : 'bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700'} font-medium transition">
+                            PLZ ${arrow('zip')}
+                        </button>
+                        ${state.clubSportFilter !== 'all' ? `
+                            <button onclick="setClubSportFilter('all')" class="ml-auto text-xs text-brand-600 dark:text-brand-400 hover:underline font-medium">
+                                Filter zurücksetzen
+                            </button>
+                        ` : ''}
+                    </div>
                 </div>
             `;
         }
@@ -511,9 +631,14 @@ async function toggleClubSportAssignment(clubId, sportId, isAssigned) {
             const publishedClubs = state.clubs.filter(c => c.is_published === true);
             const ownClubs = getSortedClubs(state.clubs.filter(c => isUserClubMemberOrManager(c)));
             const otherPublishedClubs = getSortedClubs(
-                publishedClubs.filter(c => !isUserClubMemberOrManager(c))
+                publishedClubs.filter(c => !isUserClubMemberOrManager(c) && clubMatchesSportFilter(c))
             );
-            const allPublishedSorted = getSortedClubs(publishedClubs);
+            const allPublishedSorted = getSortedClubs(
+                publishedClubs.filter(c => clubMatchesSportFilter(c))
+            );
+            const activeSport = state.clubSportFilter !== 'all'
+                ? state.sports.find(s => s.id === state.clubSportFilter)
+                : null;
 
             return `
                 <div class="space-y-6 w-full">
@@ -534,11 +659,12 @@ async function toggleClubSportAssignment(clubId, sportId, isAssigned) {
                             <section class="space-y-4">
                                 <div class="flex flex-wrap justify-between items-center gap-3">
                                     <h2 class="text-xl font-bold">Weitere veröffentlichte Vereine</h2>
-                                    ${renderSortControls()}
+                                    <span class="text-xs text-gray-500">${otherPublishedClubs.length} Treffer${activeSport ? ` (${activeSport.name})` : ''}</span>
                                 </div>
+                                ${renderClubFilterAndSortControls()}
                                 <div class="grid gap-4">
                                     ${otherPublishedClubs.length === 0
-                                        ? `<p class="text-xs text-gray-500">Keine weiteren veröffentlichten Vereine vorhanden.</p>`
+                                        ? `<p class="text-xs text-gray-500">Keine weiteren veröffentlichten Vereine für diese Auswahl vorhanden.</p>`
                                         : otherPublishedClubs.map(c => renderClubCard(c, false)).join('')
                                     }
                                 </div>
@@ -550,11 +676,12 @@ async function toggleClubSportAssignment(clubId, sportId, isAssigned) {
                                 </div>
                                 <div class="flex flex-wrap justify-between items-center gap-3">
                                     <h2 class="text-xl font-bold">Veröffentlichte Vereine</h2>
-                                    ${renderSortControls()}
+                                    <span class="text-xs text-gray-500">${allPublishedSorted.length} Treffer${activeSport ? ` (${activeSport.name})` : ''}</span>
                                 </div>
+                                ${renderClubFilterAndSortControls()}
                                 <div class="grid gap-4">
                                     ${allPublishedSorted.length === 0
-                                        ? `<p class="text-xs text-gray-500">Derzeit sind keine veröffentlichten Vereine vorhanden.</p>`
+                                        ? `<p class="text-xs text-gray-500">Derzeit sind keine veröffentlichten Vereine für diese Auswahl vorhanden.</p>`
                                         : allPublishedSorted.map(c => renderClubCard(c, false)).join('')
                                     }
                                 </div>
@@ -566,7 +693,7 @@ async function toggleClubSportAssignment(clubId, sportId, isAssigned) {
         }
 
         // =====================================================================
-        // PROZESSSCHRITT 5: TRAININGS- & EVENTMANAGEMENT FÜR TEAMS
+        // PROZESSSCHRITT 6: TRAININGS- & EVENTMANAGEMENT FÜR TEAMS
         // =====================================================================
         function renderTeamEventsScreen() {
             const team = state.teams.find(t => t.id === state.activeTeamId);
@@ -597,7 +724,10 @@ async function toggleClubSportAssignment(clubId, sportId, isAssigned) {
                     <main class="w-full space-y-6">
                         <div class="bg-white dark:bg-gray-800 p-5 rounded-2xl border dark:border-gray-700 flex flex-wrap justify-between items-center gap-4">
                             <div>
-                                <h2 class="text-xl font-bold">${team.name} – Trainings & Veranstaltungen</h2>
+                                <h2 class="text-xl font-bold flex items-center gap-2 flex-wrap">
+                                    <span>${team.name} – Trainings & Veranstaltungen</span>
+                                    ${renderTeamSportBadge(team)}
+                                </h2>
                                 <p class="text-xs text-gray-500">Nur zukünftige Termine werden angezeigt. Vergangene Termine sind ausgeblendet.</p>
                             </div>
                             <div class="flex items-center gap-2">
@@ -776,7 +906,7 @@ async function toggleClubSportAssignment(clubId, sportId, isAssigned) {
         }
 
         // =====================================================================
-        // PROZESSSCHRITT 6: TURNIERE, PROFIL, VEREINS- & TEAM-VERWALTUNG
+        // PROZESSSCHRITT 7: AUTH, TURNIERE, PROFIL & VEREINS-/TEAM-FORMULARE
         // =====================================================================
         function renderAuthScreen() {
             return `
@@ -989,9 +1119,7 @@ async function toggleClubSportAssignment(clubId, sportId, isAssigned) {
             `;
         }
 
-        // =====================================================================
-        // PROZESSSCHRITT T-1: TEAM-FORMULAR MIT SPORTART-AUSWAHL (v6.9)
-        // =====================================================================
+        // Baut die <option>-Liste der auswählbaren Sportarten für das Team-Formular
         function buildTeamSportOptionsHtml(clubId, selectedSportId = '') {
             const clubSports = clubId ? getClubSports(clubId) : [];
             const availableSports = clubSports.length > 0 ? clubSports : state.sports;
@@ -1013,6 +1141,7 @@ async function toggleClubSportAssignment(clubId, sportId, isAssigned) {
             `;
         }
 
+        // Aktualisiert das Sportarten-Dropdown im Team-Formular, sobald ein Verein gewählt wird
         function handleTeamClubSelectionChange(clubId) {
             const sportSelect = document.getElementById('team-sport-id');
             if (!sportSelect) return;
@@ -1020,6 +1149,7 @@ async function toggleClubSportAssignment(clubId, sportId, isAssigned) {
             sportSelect.innerHTML = buildTeamSportOptionsHtml(clubId, currentSportId);
         }
 
+        // Rendert das Formular zum Erstellen oder Bearbeiten eines Teams (nur eigene Vereine auswählbar)
         function renderTeamFormScreen() {
             const isEdit = state.activeTeamId !== null;
             const team = isEdit ? state.teams.find(t => t.id === state.activeTeamId) : { name: '', description: '', club_id: '', sport_id: '' };
@@ -1066,6 +1196,8 @@ async function toggleClubSportAssignment(clubId, sportId, isAssigned) {
                 </div>
             `;
         }
+
+        // Rendert die Verwaltungsübersicht für eigene Vereine, Abteilungen & Teams
         function renderClubsAndTeamsScreen() {
             const myEmailLower = state.currentUser.email.toLowerCase();
             const myClubs = state.clubs.filter(c =>
@@ -1077,78 +1209,7 @@ async function toggleClubSportAssignment(clubId, sportId, isAssigned) {
                 (t.deputy_coaches && t.deputy_coaches.some(dc => dc.toLowerCase() === myEmailLower)) ||
                 (t.members && t.members.some(m => m.toLowerCase() === myEmailLower))
             );
-            <h3 class="font-bold text-sm flex items-center gap-2 flex-wrap">
-                <span>${t.name}</span>
-                ${renderTeamSportBadge(t)}
-                <span class="text-xs font-normal text-gray-500">(${t.description || 'Keine Beschreibung'})</span>
-            </h3>
-        }
 
-// =========================================================================
-// PROZESSSCHRITT S-3: UI FÜR SPORTARTEN-ZUORDNUNG AM VEREIN (v6.7)
-// =========================================================================
-function renderClubSportsBadges(clubId) {
-    const assigned = getClubSports(clubId);
-    if (assigned.length === 0) {
-        return `<p class="text-[11px] text-gray-400 italic">Sportarten: Noch keine zugeordnet</p>`;
-    }
-    return `
-        <div class="flex flex-wrap items-center gap-1.5 pt-1">
-            <span class="text-[11px] font-semibold text-gray-500">Sportarten:</span>
-            ${assigned.map(s => `
-                <span class="text-[11px] px-2 py-0.5 rounded-full bg-brand-50 dark:bg-gray-700 text-brand-700 dark:text-brand-300 border border-brand-200 dark:border-gray-600 font-medium">
-                    ${s.icon ? `${s.icon} ` : ''}${s.name}
-                </span>
-            `).join('')}
-        </div>
-    `;
-}
-
-function renderClubSportsManagerControls(club) {
-    if (!isClubManagerByEmail(club) || state.sports.length === 0) return '';
-
-    const assignedIds = state.clubSports
-        .filter(cs => cs.club_id === club.id)
-        .map(cs => cs.sport_id);
-
-    return `
-        <div class="bg-gray-50 dark:bg-gray-700/40 p-3 rounded-xl border border-gray-200 dark:border-gray-700 space-y-2">
-            <p class="text-xs font-bold text-gray-700 dark:text-gray-200">Vereinsabteilungen / Sportarten zuordnen:</p>
-            <div class="flex flex-wrap gap-2">
-                ${state.sports.map(sport => {
-                    const checked = assignedIds.includes(sport.id);
-                    return `
-                        <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs cursor-pointer transition ${
-                            checked
-                                ? 'bg-brand-600 text-white border-brand-600 font-medium'
-                                : 'bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-200 border-gray-300 dark:border-gray-600'
-                        }">
-                            <input type="checkbox" ${checked ? 'checked' : ''} onchange="toggleClubSportAssignment('${club.id}', '${sport.id}', this.checked)" class="rounded">
-                            <span>${sport.icon ? `${sport.icon} ` : ''}${sport.name}</span>
-                        </label>
-                    `;
-                }).join('')}
-            </div>
-        </div>
-    `;
-}
-// =====================================================================
-// PROZESSSCHRITT S-4: SPORTART EINES TEAMS AUSLESEN & ANZEIGEN (v6.9)
-// =====================================================================
-        function getTeamSport(team) {
-            if (!team || !team.sport_id) return null;
-            return state.sports.find(s => s.id === team.sport_id) || null;
-        }
-
-        function renderTeamSportBadge(team) {
-            const sport = getTeamSport(team);
-            if (!sport) return '';
-            return `
-                <span class="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full bg-brand-50 dark:bg-gray-700 text-brand-700 dark:text-brand-300 border border-brand-200 dark:border-gray-600 font-medium">
-                    ${sport.icon ? `${sport.icon} ` : ''}${sport.name}
-                </span>
-            `;
-        }
             return `
                 <div class="space-y-6 w-full">
                     ${renderAppHeader('Vereine & Teams verwalten', true)}
@@ -1177,6 +1238,7 @@ function renderClubSportsManagerControls(club) {
                                                         ${c.website_url ? `<p class="text-xs"><a href="${c.website_url}" target="_blank" rel="noopener noreferrer" class="text-brand-600 hover:underline">${c.website_url}</a></p>` : ''}
                                                         <p class="text-[11px] text-brand-600 mt-0.5">Manager: ${(c.managers || []).map(m => getNickname(m)).join(', ')}</p>
                                                         <p class="text-[11px] text-gray-500">Mitglieder: ${(c.members || []).map(m => getNickname(m)).join(', ') || 'Keine'}</p>
+                                                        ${renderClubSportsBadges(c.id)}
                                                     </div>
                                                 </div>
                                                 <div class="flex flex-wrap items-center gap-2">
@@ -1188,6 +1250,7 @@ function renderClubSportsManagerControls(club) {
                                                     ` : ''}
                                                 </div>
                                             </div>
+                                            ${renderClubSportsManagerControls(c)}
                                             ${isManager && pendingMembers.length > 0 ? `
                                                 <div class="bg-amber-50 dark:bg-amber-900/20 p-3 rounded-lg border border-amber-200 dark:border-amber-800 space-y-2">
                                                     <p class="text-xs font-bold text-amber-800 dark:text-amber-300">Offene Beitrittsanfragen (${pendingMembers.length}):</p>
@@ -1223,7 +1286,11 @@ function renderClubSportsManagerControls(club) {
                                         <div class="bg-white dark:bg-gray-800 p-4 rounded-xl border dark:border-gray-700 space-y-3">
                                             <div class="flex flex-wrap justify-between items-center gap-3">
                                                 <div>
-                                                    <h3 class="font-bold text-sm">${t.name} <span class="text-xs font-normal text-gray-500">(${t.description || 'Keine Beschreibung'})</span></h3>
+                                                    <h3 class="font-bold text-sm flex items-center gap-2 flex-wrap">
+                                                        <span>${t.name}</span>
+                                                        ${renderTeamSportBadge(t)}
+                                                        <span class="text-xs font-normal text-gray-500">(${t.description || 'Keine Beschreibung'})</span>
+                                                    </h3>
                                                     <p class="text-xs text-brand-600 font-medium">Verein: ${assignedClub ? assignedClub.name : 'Kein Verein zugeordnet'}</p>
                                                     <p class="text-[11px] text-emerald-600">Coach: ${(t.coaches || []).map(c => getNickname(c)).join(', ')}</p>
                                                     <p class="text-[11px] text-indigo-600">Vertreter: ${deputies.length > 0 ? deputies.map(d => getNickname(d)).join(', ') : 'Keine'}</p>
@@ -1262,7 +1329,7 @@ function renderClubSportsManagerControls(club) {
         }
 
         // =====================================================================
-        // PROZESSSCHRITT 7: CONTROLLER-AKTIONEN, AUTH, RSVP, KOMMENTARE & MAIL
+        // PROZESSSCHRITT 8: CONTROLLER-AKTIONEN, AUTH, RSVP, KOMMENTARE & MAIL
         // =====================================================================
         async function loginWithGoogle() {
             await supabaseClient.auth.signInWithOAuth({
@@ -1308,6 +1375,7 @@ function renderClubSportsManagerControls(club) {
             render();
         }
 
+        // Navigations-Funktionen zwischen den einzelnen Screens
         function goToMain() { state.currentScreen = 'main'; render(); }
         function goToTournaments() { state.currentScreen = 'tournaments'; render(); }
         function goToCreateTournament() {
@@ -1362,7 +1430,7 @@ function renderClubSportsManagerControls(club) {
             goToMain();
         }
 
-        // Generische E-Mail-Benachrichtigung ohne Termin-Details, nur mit Link in die Team-Event-Übersicht
+        // Sendet eine generische E-Mail-Benachrichtigung ohne Termindetails (nur Link zur Team-Übersicht)
         async function notifyTeamMembersGeneric(team, actionType) {
             const recipients = getTeamRosterEmails(team);
             if (recipients.length === 0) return;
@@ -1511,9 +1579,7 @@ function renderClubSportsManagerControls(club) {
             render();
         }
 
-// =====================================================================
-// // PROZESSSCHRITT T-2: TEAM-FORMULAR ÖFFNEN & SPEICHERN ABSICHERN (v6.8)
-// =====================================================================
+        // Öffnet das Team-Formular nur, wenn der Nutzer mindestens einem Verein angehört
         function openTeamForm(teamId) {
             const ownClubs = state.clubs.filter(c => isUserClubMemberOrManager(c));
             if (!teamId && ownClubs.length === 0) {
@@ -1588,6 +1654,7 @@ function renderClubSportsManagerControls(club) {
             goToClubsAndTeams();
         }
 
+        // Speichert ein neues oder bearbeitetes Team inkl. Vereins- und Sportarten-Validierung
         async function saveTeamForm(e) {
             e.preventDefault();
             const name = document.getElementById('team-name').value.trim();
@@ -1635,6 +1702,7 @@ function renderClubSportsManagerControls(club) {
             await loadClubsAndTeams();
             goToClubsAndTeams();
         }
+
         async function handleDeleteClub(clubId) {
             if (!confirm("Möchtest du diesen Verein wirklich löschen?")) return;
             await supabaseClient.from('clubs').delete().eq('id', clubId);
