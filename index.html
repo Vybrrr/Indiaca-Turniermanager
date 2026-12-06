@@ -430,6 +430,8 @@ async function toggleClubSportAssignment(clubId, sportId, isAssigned) {
                             <div class="space-y-1">
                                 <div class="flex items-center gap-2 flex-wrap">
                                     <h3 class="font-bold text-base">${c.name}</h3>
+                                    <span class="font-semibold text-sm">${t.name}</span>
+                                    ${renderTeamSportBadge(t)}
                                     ${isManager ? `<span class="text-[11px] bg-brand-100 text-brand-800 px-2 py-0.5 rounded-full font-medium">Manager</span>` : ''}
                                     ${!isManager && isMember ? `<span class="text-[11px] bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full font-medium">ClubMember</span>` : ''}
                                 </div>
@@ -987,17 +989,45 @@ async function toggleClubSportAssignment(clubId, sportId, isAssigned) {
             `;
         }
 
-// =====================================================================
-// PROZESSSCHRITT T-1: TEAM-FORMULAR (NUR EIGENE VEREINE AUSWÄHLBAR, v6.8)
-// =====================================================================
+        // =====================================================================
+        // PROZESSSCHRITT T-1: TEAM-FORMULAR MIT SPORTART-AUSWAHL (v6.9)
+        // =====================================================================
+        function buildTeamSportOptionsHtml(clubId, selectedSportId = '') {
+            const clubSports = clubId ? getClubSports(clubId) : [];
+            const availableSports = clubSports.length > 0 ? clubSports : state.sports;
+
+            // Falls beim Bearbeiten eine Sportart hinterlegt ist, die nicht mehr in club_sports steht, trotzdem erhalten
+            let finalSports = [...availableSports];
+            if (selectedSportId && !finalSports.some(s => s.id === selectedSportId)) {
+                const legacySport = state.sports.find(s => s.id === selectedSportId);
+                if (legacySport) finalSports.unshift(legacySport);
+            }
+
+            return `
+                <option value="">Bitte Sportart wählen...</option>
+                ${finalSports.map(s => `
+                    <option value="${s.id}" ${selectedSportId === s.id ? 'selected' : ''}>
+                        ${s.icon ? `${s.icon} ` : ''}${s.name}
+                    </option>
+                `).join('')}
+            `;
+        }
+
+        function handleTeamClubSelectionChange(clubId) {
+            const sportSelect = document.getElementById('team-sport-id');
+            if (!sportSelect) return;
+            const currentSportId = sportSelect.value;
+            sportSelect.innerHTML = buildTeamSportOptionsHtml(clubId, currentSportId);
+        }
+
         function renderTeamFormScreen() {
             const isEdit = state.activeTeamId !== null;
-            const team = isEdit ? state.teams.find(t => t.id === state.activeTeamId) : { name: '', description: '', club_id: '' };
+            const team = isEdit ? state.teams.find(t => t.id === state.activeTeamId) : { name: '', description: '', club_id: '', sport_id: '' };
 
-            // Nur Vereine anzeigen, in denen der Nutzer Mitglied oder Manager ist
             const selectableClubs = getSortedClubs(
                 state.clubs.filter(c => isUserClubMemberOrManager(c) || (isEdit && c.id === team.club_id))
             );
+            const initialClubId = team.club_id || (selectableClubs.length === 1 ? selectableClubs[0].id : '');
 
             return `
                 <div class="space-y-6 w-full">
@@ -1015,12 +1045,19 @@ async function toggleClubSportAssignment(clubId, sportId, isAssigned) {
                                 </div>
                                 <div>
                                     <label class="block text-xs font-semibold mb-1">Zugeordneter Verein (nur deine Vereine)</label>
-                                    <select id="team-club-id" required class="w-full px-4 py-2 border rounded-xl dark:bg-gray-700 text-sm">
+                                    <select id="team-club-id" required onchange="handleTeamClubSelectionChange(this.value)" class="w-full px-4 py-2 border rounded-xl dark:bg-gray-700 text-sm">
                                         <option value="">Bitte Verein wählen...</option>
                                         ${selectableClubs.map(c => `
-                                            <option value="${c.id}" ${team.club_id === c.id ? 'selected' : ''}>${c.name}</option>
+                                            <option value="${c.id}" ${initialClubId === c.id ? 'selected' : ''}>${c.name}</option>
                                         `).join('')}
                                     </select>
+                                </div>
+                                <div>
+                                    <label class="block text-xs font-semibold mb-1">Sportart des Teams</label>
+                                    <select id="team-sport-id" required class="w-full px-4 py-2 border rounded-xl dark:bg-gray-700 text-sm">
+                                        ${buildTeamSportOptionsHtml(initialClubId, team.sport_id || '')}
+                                    </select>
+                                    <p class="text-[11px] text-gray-500 mt-1">Zeigt die zugeordneten Sportarten des gewählten Vereins (oder alle Sportarten, falls noch keine hinterlegt sind).</p>
                                 </div>
                                 <button type="submit" class="w-full py-3 bg-brand-600 text-white rounded-xl shadow font-medium text-sm">Team speichern</button>
                             </form>
@@ -1029,7 +1066,6 @@ async function toggleClubSportAssignment(clubId, sportId, isAssigned) {
                 </div>
             `;
         }
-
         function renderClubsAndTeamsScreen() {
             const myEmailLower = state.currentUser.email.toLowerCase();
             const myClubs = state.clubs.filter(c =>
@@ -1041,6 +1077,12 @@ async function toggleClubSportAssignment(clubId, sportId, isAssigned) {
                 (t.deputy_coaches && t.deputy_coaches.some(dc => dc.toLowerCase() === myEmailLower)) ||
                 (t.members && t.members.some(m => m.toLowerCase() === myEmailLower))
             );
+            <h3 class="font-bold text-sm flex items-center gap-2 flex-wrap">
+                <span>${t.name}</span>
+                ${renderTeamSportBadge(t)}
+                <span class="text-xs font-normal text-gray-500">(${t.description || 'Keine Beschreibung'})</span>
+            </h3>
+        }
 
 // =========================================================================
 // PROZESSSCHRITT S-3: UI FÜR SPORTARTEN-ZUORDNUNG AM VEREIN (v6.7)
@@ -1548,9 +1590,10 @@ function renderClubSportsManagerControls(club) {
 
         async function saveTeamForm(e) {
             e.preventDefault();
-            const name = document.getElementById('team-name').value;
-            const description = document.getElementById('team-desc').value;
+            const name = document.getElementById('team-name').value.trim();
+            const description = document.getElementById('team-desc').value.trim();
             const club_id = document.getElementById('team-club-id').value;
+            const sport_id = document.getElementById('team-sport-id').value || null;
 
             const selectedClub = state.clubs.find(c => c.id === club_id);
             const existingTeam = state.activeTeamId ? state.teams.find(t => t.id === state.activeTeamId) : null;
@@ -1562,22 +1605,36 @@ function renderClubSportsManagerControls(club) {
             if (!isAllowedClub) {
                 return alert("Du kannst Teams nur Vereinen zuordnen, bei denen du Mitglied bist.");
             }
+            if (!sport_id) {
+                return alert("Bitte wähle eine Sportart für das Team aus.");
+            }
 
+            let dbError = null;
             if (state.activeTeamId) {
-                await supabaseClient.from('teams').update({ name, description, club_id }).eq('id', state.activeTeamId);
+                const { error } = await supabaseClient
+                    .from('teams')
+                    .update({ name, description, club_id, sport_id })
+                    .eq('id', state.activeTeamId);
+                dbError = error;
             } else {
-                await supabaseClient.from('teams').insert([{
-                    name, description, club_id,
-                    created_by: state.currentUser.id,
-                    coaches: [state.currentUser.email],
-                    members: []
-                }]);
+                const { error } = await supabaseClient
+                    .from('teams')
+                    .insert([{
+                        name, description, club_id, sport_id,
+                        created_by: state.currentUser.id,
+                        coaches: [state.currentUser.email],
+                        members: []
+                    }]);
+                dbError = error;
+            }
+
+            if (dbError) {
+                return alert("Team konnte nicht gespeichert werden: " + dbError.message);
             }
 
             await loadClubsAndTeams();
             goToClubsAndTeams();
         }
-
         async function handleDeleteClub(clubId) {
             if (!confirm("Möchtest du diesen Verein wirklich löschen?")) return;
             await supabaseClient.from('clubs').delete().eq('id', clubId);
