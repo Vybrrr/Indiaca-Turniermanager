@@ -299,7 +299,8 @@
                 email: authUser.email,
                 nickname: profile.nickname || authUser.email.split('@')[0],
                 selectedAvatarIndex: profile.avatar_index || 0,
-                avatar: AVATARS[profile.avatar_index || 0]
+                avatar: AVATARS[profile.avatar_index || 0],
+                isSiteAdmin: profile.is_site_admin === true
             };
         }
 
@@ -491,6 +492,7 @@
                         <button onclick="goToTournaments()" class="px-3 py-2 text-xs bg-gray-100 dark:bg-gray-700 rounded-xl font-medium">Turniere</button>
                         <button onclick="goToProfile()" class="px-3 py-2 text-xs bg-gray-100 dark:bg-gray-700 rounded-xl font-medium">Profil</button>
                         ${allowTournamentCreate ? `<button onclick="goToCreateTournament()" class="px-3 py-2 text-xs bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-medium shadow">+ Turnier</button>` : ''}
+                        ${state.currentUser.isSiteAdmin ? `<a href="./SiteAdmin.html" class="px-3 py-2 text-xs bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600 rounded-xl font-medium transition">SiteAdmin</a>` : ''}
                     </div>
                     <div class="flex items-center gap-3">
                         <div class="w-9 h-9 rounded-full bg-gray-100 dark:bg-gray-700 overflow-hidden border flex items-center justify-center">
