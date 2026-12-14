@@ -1,0 +1,411 @@
+<!--
+    ========================================================================
+    VERSION: 1.0
+    PROJEKT: Turnier & Vereinsmanager (Supabase Cloud Backend)
+    DATEI: SiteAdmin.html
+    BESCHREIBUNG: Zentrale Verwaltungsoberfläche für Site-Admins
+                  (Nutzerübersicht, Sperren/Entsperren über `is_banned`,
+                   Schnellzugriff auf Release Notes & Haupt-App)
+    ========================================================================
+-->
+<!DOCTYPE html>
+<html lang="de" class="light">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SiteAdmin - Turnier Manager</title>
+    <link rel="icon" type="image/x-icon" href="./favicon.ico">
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Supabase JS SDK -->
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    colors: {
+                        brand: { 50: '#eff6ff', 500: '#3b82f6', 600: '#2563eb', 700: '#1d4ed8' }
+                    }
+                }
+            }
+        }
+    </script>
+</head>
+<body class="bg-gray-50 dark:bg-gray-900 text-gray-800 dark:text-gray-100 font-sans min-h-screen flex flex-col justify-between transition-colors duration-200">
+
+    <!-- =====================================================================
+         PROZESSSCHRITT 0: APP CONTAINER & FOOTER
+         ===================================================================== -->
+    <div id="app" class="flex-grow w-full max-w-5xl mx-auto p-4 space-y-6">
+        <div class="flex justify-center items-center py-20">
+            <div class="animate-spin rounded-full h-8 w-8 border-b-2 border-brand-600"></div>
+        </div>
+    </div>
+
+    <footer class="bg-white dark:bg-gray-800 border-t border-gray-200 dark:border-gray-700 py-4 text-center text-xs text-gray-500 dark:text-gray-400 transition-colors duration-200 w-full">
+        <div class="space-x-3">
+            <a href="./index.html" class="hover:underline">Zurück zur App</a>
+            <span>•</span>
+            <a href="./ReleaseNotes.html" class="hover:underline">Release Notes</a>
+            <span>•</span>
+            <span class="text-[11px] font-semibold text-brand-600 dark:text-brand-400">SiteAdmin v1.0</span>
+        </div>
+        <p class="mt-1">© 2026 Indiaca Turnier Manager</p>
+    </footer>
+
+    <script>
+        // =====================================================================
+        // PROZESSSCHRITT 1: KONFIGURATION & STATE
+        // =====================================================================
+        const SUPABASE_URL = 'https://tmwbxykmzmhoszmvxpxe.supabase.co';
+        const SUPABASE_ANON_KEY = 'sb_publishable_LEgAIw7A8z6Ad773wrfetw_b2Z0NruV';
+
+        const supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+        let state = {
+            status: 'loading', // 'loading' | 'unauthenticated' | 'banned' | 'forbidden' | 'ready'
+            user: null,
+            profile: null,
+            profiles: [],
+            searchQuery: '',
+            statusFilter: 'all', // 'all' | 'active' | 'banned'
+            darkMode: localStorage.getItem('vtm_dark') === 'true',
+            feedbackMessage: null,
+            feedbackType: 'success' // 'success' | 'error'
+        };
+
+        function applyTheme() {
+            if (state.darkMode) document.documentElement.classList.add('dark');
+            else document.documentElement.classList.remove('dark');
+            localStorage.setItem('vtm_dark', state.darkMode);
+        }
+
+        function toggleDarkMode() {
+            state.darkMode = !state.darkMode;
+            applyTheme();
+            render();
+        }
+
+        // =====================================================================
+        // PROZESSSCHRITT 2: SESSION, ADMIN-PRÜFUNG & NUTZERDATEN LADEN
+        // =====================================================================
+        async function initSiteAdmin() {
+            applyTheme();
+            const { data: { session }, error: sessionError } = await supabaseClient.auth.getSession();
+
+            if (sessionError || !session || !session.user) {
+                state.status = 'unauthenticated';
+                render();
+                return;
+            }
+
+            state.user = session.user;
+
+            const { data: ownProfile, error: profileError } = await supabaseClient
+                .from('profiles')
+                .select('id, email, nickname, is_site_admin, is_banned')
+                .eq('id', session.user.id)
+                .single();
+
+            if (profileError || !ownProfile) {
+                state.status = 'forbidden';
+                render();
+                return;
+            }
+
+            state.profile = ownProfile;
+
+            if (ownProfile.is_banned === true) {
+                state.status = 'banned';
+                render();
+                return;
+            }
+
+            if (ownProfile.is_site_admin !== true) {
+                state.status = 'forbidden';
+                render();
+                return;
+            }
+
+            await loadProfiles();
+            state.status = 'ready';
+            render();
+        }
+
+        async function loadProfiles() {
+            const { data, error } = await supabaseClient
+                .from('profiles')
+                .select('id, email, nickname, is_site_admin, is_banned')
+                .order('email', { ascending: true });
+
+            if (error) {
+                state.feedbackType = 'error';
+                state.feedbackMessage = 'Nutzerliste konnte nicht geladen werden: ' + error.message;
+                state.profiles = [];
+                return;
+            }
+
+            state.profiles = data || [];
+        }
+
+        // =====================================================================
+        // PROZESSSCHRITT 3: NUTZER SPERREN / ENTSPERREN (`is_banned`)
+        // =====================================================================
+        async function toggleUserBan(targetUserId, nextBannedState) {
+            state.feedbackMessage = null;
+
+            if (state.profile?.is_site_admin !== true || state.profile?.is_banned === true) {
+                state.feedbackType = 'error';
+                state.feedbackMessage = 'Keine SiteAdmin-Berechtigung.';
+                render();
+                return;
+            }
+
+            if (targetUserId === state.user.id && nextBannedState === true) {
+                state.feedbackType = 'error';
+                state.feedbackMessage = 'Du kannst dein eigenes SiteAdmin-Konto nicht sperren.';
+                render();
+                return;
+            }
+
+            const target = state.profiles.find(p => p.id === targetUserId);
+            const label = target?.nickname || target?.email || targetUserId;
+            const actionText = nextBannedState ? 'sperren' : 'entsperren';
+
+            if (!confirm(`Möchtest du den Nutzer „${label}“ wirklich ${actionText}?`)) {
+                return;
+            }
+
+            const { error } = await supabaseClient
+                .from('profiles')
+                .update({ is_banned: nextBannedState })
+                .eq('id', targetUserId);
+
+            if (error) {
+                state.feedbackType = 'error';
+                state.feedbackMessage = 'Statusänderung fehlgeschlagen: ' + error.message;
+                render();
+                return;
+            }
+
+            state.feedbackType = 'success';
+            state.feedbackMessage = nextBannedState
+                ? `Nutzer „${label}“ wurde gesperrt.`
+                : `Nutzer „${label}“ wurde wieder entsperrt.`;
+
+            await loadProfiles();
+            render();
+        }
+
+        function updateSearchQuery(value) {
+            state.searchQuery = value || '';
+            render();
+        }
+
+        function setStatusFilter(filterValue) {
+            state.statusFilter = filterValue || 'all';
+            render();
+        }
+
+        // =====================================================================
+        // PROZESSSCHRITT 4: RENDER-FUNKTIONEN
+        // =====================================================================
+        function renderHeader() {
+            const displayName = state.profile?.nickname || state.user?.email || '';
+            return `
+                <header class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 px-6 py-4 rounded-2xl shadow-sm flex flex-wrap justify-between items-center gap-3">
+                    <div class="flex items-center gap-3 flex-wrap">
+                        <a href="./index.html" class="px-3 py-2 text-xs font-medium bg-gray-100 dark:bg-gray-700 rounded-xl hover:bg-gray-200 dark:hover:bg-gray-600 transition">&larr; Zurück zur App</a>
+                        <a href="./ReleaseNotes.html" class="px-3 py-2 text-xs font-medium bg-gray-100 dark:bg-gray-700 rounded-xl hover:bg-gray-200 dark:hover:bg-gray-600 transition">Release Notes</a>
+                        <h1 class="text-lg font-bold">SiteAdmin – Verwaltung</h1>
+                        ${state.profile?.is_site_admin ? `<span class="text-[11px] px-2.5 py-0.5 rounded-full bg-brand-100 text-brand-800 dark:bg-brand-900/40 dark:text-brand-300 font-semibold">SiteAdmin</span>` : ''}
+                    </div>
+                    <div class="flex items-center gap-3">
+                        ${displayName ? `<span class="text-xs text-gray-500 dark:text-gray-400">${displayName}</span>` : ''}
+                        <button onclick="toggleDarkMode()" class="p-2 rounded-xl bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600 transition text-xs font-medium">
+                            ${state.darkMode ? '☀️ Day' : '🌙 Night'}
+                        </button>
+                    </div>
+                </header>
+            `;
+        }
+
+        function renderFeedbackBanner() {
+            if (!state.feedbackMessage) return '';
+            const isError = state.feedbackType === 'error';
+            return `
+                <div class="p-4 rounded-2xl border text-xs font-medium ${
+                    isError
+                        ? 'bg-rose-50 dark:bg-rose-900/20 border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200'
+                        : 'bg-emerald-50 dark:bg-emerald-900/20 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
+                }">
+                    ${state.feedbackMessage}
+                </div>
+            `;
+        }
+
+        function getFilteredProfiles() {
+            const q = state.searchQuery.trim().toLowerCase();
+            return state.profiles.filter(p => {
+                if (state.statusFilter === 'active' && p.is_banned === true) return false;
+                if (state.statusFilter === 'banned' && p.is_banned !== true) return false;
+                if (!q) return true;
+                const nick = String(p.nickname || '').toLowerCase();
+                const email = String(p.email || '').toLowerCase();
+                const id = String(p.id || '').toLowerCase();
+                return nick.includes(q) || email.includes(q) || id.includes(q);
+            });
+        }
+
+        function renderUsersSection() {
+            const filtered = getFilteredProfiles();
+            const totalCount = state.profiles.length;
+            const bannedCount = state.profiles.filter(p => p.is_banned === true).length;
+
+            return `
+                <section class="bg-white dark:bg-gray-800 p-6 rounded-2xl border border-gray-200 dark:border-gray-700 shadow-sm space-y-4">
+                    <div class="flex flex-wrap justify-between items-center gap-3">
+                        <div>
+                            <h2 class="text-base font-bold">Nutzerverwaltung</h2>
+                            <p class="text-xs text-gray-500 dark:text-gray-400">Nutzer suchen, Status prüfen und Konten bei Bedarf sperren oder entsperren.</p>
+                        </div>
+                        <div class="flex items-center gap-2 text-xs">
+                            <span class="px-2.5 py-1 rounded-lg bg-gray-100 dark:bg-gray-700 font-medium">Gesamt: ${totalCount}</span>
+                            <span class="px-2.5 py-1 rounded-lg bg-rose-50 dark:bg-rose-900/30 text-rose-700 dark:text-rose-300 font-medium">Gesperrt: ${bannedCount}</span>
+                        </div>
+                    </div>
+
+                    <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
+                        <input
+                            type="text"
+                            value="${state.searchQuery.replace(/"/g, '&quot;')}"
+                            oninput="updateSearchQuery(this.value)"
+                            placeholder="Suche nach Nickname oder E-Mail..."
+                            class="w-full sm:w-80 px-3.5 py-2 border rounded-xl dark:bg-gray-700 dark:border-gray-600 text-xs focus:outline-none focus:ring-2 focus:ring-brand-500"
+                        >
+                        <div class="flex items-center gap-2 text-xs">
+                            <button onclick="setStatusFilter('all')" class="px-3 py-1.5 rounded-xl border font-medium transition ${state.statusFilter === 'all' ? 'bg-brand-600 text-white border-brand-600' : 'bg-gray-50 dark:bg-gray-700 border-gray-200 dark:border-gray-600'}">Alle</button>
+                            <button onclick="setStatusFilter('active')" class="px-3 py-1.5 rounded-xl border font-medium transition ${state.statusFilter === 'active' ? 'bg-brand-600 text-white border-brand-600' : 'bg-gray-50 dark:bg-gray-700 border-gray-200 dark:border-gray-600'}">Aktiv</button>
+                            <button onclick="setStatusFilter('banned')" class="px-3 py-1.5 rounded-xl border font-medium transition ${state.statusFilter === 'banned' ? 'bg-brand-600 text-white border-brand-600' : 'bg-gray-50 dark:bg-gray-700 border-gray-200 dark:border-gray-600'}">Gesperrt</button>
+                        </div>
+                    </div>
+
+                    <div class="overflow-x-auto border border-gray-200 dark:border-gray-700 rounded-xl">
+                        <table class="w-full text-left border-collapse text-xs">
+                            <thead class="bg-gray-50 dark:bg-gray-700/60 text-gray-600 dark:text-gray-300">
+                                <tr>
+                                    <th class="py-3 px-4 font-semibold">Nickname</th>
+                                    <th class="py-3 px-4 font-semibold">E-Mail</th>
+                                    <th class="py-3 px-4 font-semibold">Rolle</th>
+                                    <th class="py-3 px-4 font-semibold">Status</th>
+                                    <th class="py-3 px-4 font-semibold text-right">Aktion</th>
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
+                                ${filtered.length === 0 ? `
+                                    <tr>
+                                        <td colspan="5" class="py-6 px-4 text-center text-gray-500">Keine passenden Nutzer gefunden.</td>
+                                    </tr>
+                                ` : filtered.map(p => {
+                                    const isSelf = p.id === state.user.id;
+                                    const isBanned = p.is_banned === true;
+                                    const isAdmin = p.is_site_admin === true;
+                                    return `
+                                        <tr class="hover:bg-gray-50/70 dark:hover:bg-gray-700/30">
+                                            <td class="py-3 px-4 font-semibold">${p.nickname || '-'}</td>
+                                            <td class="py-3 px-4 text-gray-600 dark:text-gray-300">${p.email || '-'}</td>
+                                            <td class="py-3 px-4">
+                                                ${isAdmin
+                                                    ? `<span class="px-2 py-0.5 rounded-full bg-brand-100 text-brand-800 dark:bg-brand-900/40 dark:text-brand-300 font-semibold">SiteAdmin</span>`
+                                                    : `<span class="px-2 py-0.5 rounded-full bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300">Nutzer</span>`
+                                                }
+                                            </td>
+                                            <td class="py-3 px-4">
+                                                ${isBanned
+                                                    ? `<span class="px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 dark:bg-rose-900/40 dark:text-rose-300 font-semibold">Gesperrt</span>`
+                                                    : `<span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300 font-semibold">Aktiv</span>`
+                                                }
+                                            </td>
+                                            <td class="py-3 px-4 text-right">
+                                                ${isSelf ? `
+                                                    <span class="text-[11px] text-gray-400 italic">Eigenes Konto</span>
+                                                ` : isBanned ? `
+                                                    <button onclick="toggleUserBan('${p.id}', false)" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-medium transition">Entsperren</button>
+                                                ` : `
+                                                    <button onclick="toggleUserBan('${p.id}', true)" class="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-medium transition">Sperren</button>
+                                                `}
+                                            </td>
+                                        </tr>
+                                    `;
+                                }).join('')}
+                            </tbody>
+                        </table>
+                    </div>
+                </section>
+            `;
+        }
+
+        function renderSupportSection() {
+            return `
+                <section class="bg-white dark:bg-gray-800 p-6 rounded-2xl border border-gray-200 dark:border-gray-700 shadow-sm space-y-2">
+                    <h2 class="text-base font-bold">Weitere Support-Werkzeuge</h2>
+                    <p class="text-xs text-gray-500 dark:text-gray-400">
+                        Hier können bei Bedarf weitere Support-Aktionen ergänzt werden – Release Notes werden direkt auf der <a href="./ReleaseNotes.html" class="text-brand-600 dark:text-brand-400 hover:underline font-medium">Release-Notes-Seite</a> gepflegt.
+                    </p>
+                </section>
+            `;
+        }
+
+        function render() {
+            const app = document.getElementById('app');
+
+            if (state.status === 'unauthenticated') {
+                app.innerHTML = `
+                    ${renderHeader()}
+                    <main class="bg-white dark:bg-gray-800 p-8 rounded-2xl border border-gray-200 dark:border-gray-700 shadow-sm text-center space-y-4">
+                        <h2 class="text-lg font-bold">Anmeldung erforderlich</h2>
+                        <p class="text-xs text-gray-500 dark:text-gray-400">Dieser Bereich steht nur angemeldeten Site-Admins zur Verfügung.</p>
+                        <a href="./index.html" class="inline-block px-4 py-2 bg-brand-600 hover:bg-brand-700 text-white rounded-xl text-xs font-medium shadow">Zum Login</a>
+                    </main>
+                `;
+                return;
+            }
+
+            if (state.status === 'banned') {
+                app.innerHTML = `
+                    ${renderHeader()}
+                    <main class="bg-white dark:bg-gray-800 p-8 rounded-2xl border border-rose-200 dark:border-rose-800 shadow-sm text-center space-y-2">
+                        <h2 class="text-lg font-bold text-rose-600">Zugang gesperrt</h2>
+                        <p class="text-xs text-gray-500 dark:text-gray-400">Dein Konto ist derzeit gesperrt.</p>
+                    </main>
+                `;
+                return;
+            }
+
+            if (state.status === 'forbidden') {
+                app.innerHTML = `
+                    ${renderHeader()}
+                    <main class="bg-white dark:bg-gray-800 p-8 rounded-2xl border border-amber-200 dark:border-amber-800 shadow-sm text-center space-y-3">
+                        <h2 class="text-lg font-bold">Zugriff nur für Site-Admins</h2>
+                        <p class="text-xs text-gray-500 dark:text-gray-400">Dein Konto besitzt keine SiteAdmin-Berechtigung für diese Verwaltungsoberfläche.</p>
+                        <a href="./index.html" class="inline-block px-4 py-2 bg-brand-600 hover:bg-brand-700 text-white rounded-xl text-xs font-medium shadow">Zurück zur App</a>
+                    </main>
+                `;
+                return;
+            }
+
+            app.innerHTML = `
+                ${renderHeader()}
+                <main class="space-y-6">
+                    ${renderFeedbackBanner()}
+                    ${renderUsersSection()}
+                    ${renderSupportSection()}
+                </main>
+            `;
+        }
+
+        window.addEventListener('DOMContentLoaded', initSiteAdmin);
+    </script>
+</body>
+</html>
