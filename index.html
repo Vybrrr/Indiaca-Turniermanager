@@ -1,6 +1,6 @@
 <!-- 
     ========================================================================
-    VERSION: 6.12
+    VERSION: 6.13
     PROJEKT: Turnier & Vereinsmanager (Supabase Cloud Backend)
     BESCHREIBUNG: Trainings- & Eventmanagement für Teams (Zukunftsfilter,
                   Coach/Vertreter-Rechte, 👍/👎-Abstimmung, 3 Gruppen,
@@ -11,6 +11,7 @@
                   + Code-Bereinigung, Syntax-Fix & strukturierte Kommentare
                   + Sportart-Filter auf der Startseite ("Vereine entdecken")
                   + Footer-Versionsnummer als Link auf ReleaseNotes.html (v6.12)
+                  + Startseite als "Start" & Widget für nächsten Team-Event inkl. "mehr"-Button (v6.13)
     ========================================================================
 -->
 <!DOCTYPE html>
@@ -18,7 +19,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Turnier Manager - v6.12</title>
+    <title>Turnier Manager - v6.13</title>
     <link rel="icon" type="image/x-icon" href="./favicon.ico">
     <!-- Tailwind CSS CDN -->
     <script src="https://cdn.tailwindcss.com"></script>
@@ -299,8 +300,7 @@
                 email: authUser.email,
                 nickname: profile.nickname || authUser.email.split('@')[0],
                 selectedAvatarIndex: profile.avatar_index || 0,
-                avatar: AVATARS[profile.avatar_index || 0],
-                isSiteAdmin: profile.is_site_admin === true
+                avatar: AVATARS[profile.avatar_index || 0]
             };
         }
 
@@ -492,7 +492,6 @@
                         <button onclick="goToTournaments()" class="px-3 py-2 text-xs bg-gray-100 dark:bg-gray-700 rounded-xl font-medium">Turniere</button>
                         <button onclick="goToProfile()" class="px-3 py-2 text-xs bg-gray-100 dark:bg-gray-700 rounded-xl font-medium">Profil</button>
                         ${allowTournamentCreate ? `<button onclick="goToCreateTournament()" class="px-3 py-2 text-xs bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-medium shadow">+ Turnier</button>` : ''}
-                        ${state.currentUser.isSiteAdmin ? `<a href="./SiteAdmin.html" class="px-3 py-2 text-xs bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600 rounded-xl font-medium transition">SiteAdmin</a>` : ''}
                     </div>
                     <div class="flex items-center gap-3">
                         <div class="w-9 h-9 rounded-full bg-gray-100 dark:bg-gray-700 overflow-hidden border flex items-center justify-center">
@@ -630,6 +629,62 @@
             `;
         }
 
+        // Rendert ein kompaktes Widget mit dem jeweils nächsten zukünftigen Event für Teams des Nutzers
+        function renderNextTeamEventsWidget() {
+            if (!state.currentUser) return '';
+            const emailLower = (state.currentUser.email || '').toLowerCase();
+            const myTeams = state.teams.filter(t =>
+                (Array.isArray(t.members) && t.members.some(m => String(m).toLowerCase() === emailLower)) ||
+                (Array.isArray(t.coaches) && t.coaches.some(c => String(c).toLowerCase() === emailLower)) ||
+                (Array.isArray(t.deputy_coaches) && t.deputy_coaches.some(dc => String(dc).toLowerCase() === emailLower))
+            );
+            if (myTeams.length === 0) return '';
+
+            const nowMs = Date.now();
+            const items = myTeams.map(team => {
+                const nextEvent = state.teamEvents
+                    .filter(ev => ev.team_id === team.id && new Date(ev.starts_at).getTime() >= nowMs)
+                    .sort((a, b) => new Date(a.starts_at) - new Date(b.starts_at))[0] || null;
+                return { team, nextEvent };
+            });
+
+            return `
+                <section class="bg-white dark:bg-gray-800 p-5 rounded-2xl border border-gray-200 dark:border-gray-700 shadow-sm space-y-3">
+                    <div class="flex items-center justify-between gap-2">
+                        <h2 class="text-base font-bold">Nächste Team-Termine</h2>
+                        <span class="text-xs text-gray-500">${items.length} Team(s)</span>
+                    </div>
+                    <div class="grid gap-3 md:grid-cols-2">
+                        ${items.map(({ team, nextEvent }) => {
+                            const formattedDate = nextEvent
+                                ? new Date(nextEvent.starts_at).toLocaleString('de-DE', {
+                                    weekday: 'short', day: '2-digit', month: '2-digit',
+                                    hour: '2-digit', minute: '2-digit'
+                                })
+                                : null;
+                            return `
+                                <div class="flex justify-between items-center gap-3 bg-gray-50 dark:bg-gray-700/50 p-3.5 rounded-xl border border-gray-100 dark:border-gray-700">
+                                    <div class="min-w-0 space-y-0.5">
+                                        <div class="flex items-center gap-2 flex-wrap">
+                                            <span class="font-bold text-xs text-brand-700 dark:text-brand-300">${team.name}</span>
+                                            ${nextEvent ? `<span class="text-[10px] px-2 py-0.5 rounded-full font-semibold ${nextEvent.event_type === 'Veranstaltung' ? 'bg-purple-100 text-purple-800' : 'bg-brand-100 text-brand-800'}">${nextEvent.event_type || 'Training'}</span>` : ''}
+                                        </div>
+                                        ${nextEvent ? `
+                                            <p class="font-semibold text-sm truncate">${nextEvent.title}</p>
+                                            <p class="text-xs text-gray-600 dark:text-gray-300">🗓️ ${formattedDate}${nextEvent.location ? ` • 📍 ${nextEvent.location}` : ''}</p>
+                                        ` : `
+                                            <p class="text-xs text-gray-400 italic">Kein anstehender Termin eingetragen.</p>
+                                        `}
+                                    </div>
+                                    <button onclick="openTeamEvents('${team.id}')" class="shrink-0 px-3 py-1.5 text-xs bg-brand-600 hover:bg-brand-700 text-white rounded-xl font-medium shadow transition">mehr</button>
+                                </div>
+                            `;
+                        }).join('')}
+                    </div>
+                </section>
+            `;
+        }
+
         function renderMainScreen() {
             const publishedClubs = state.clubs.filter(c => c.is_published === true);
             const ownClubs = getSortedClubs(state.clubs.filter(c => isUserClubMemberOrManager(c)));
@@ -645,10 +700,11 @@
 
             return `
                 <div class="space-y-6 w-full">
-                    ${renderAppHeader('Vereine entdecken', false)}
+                    ${renderAppHeader('Start', false)}
 
                     <main class="w-full space-y-8">
                         ${ownClubs.length > 0 ? `
+                        ${renderNextTeamEventsWidget()}
                             <section class="space-y-4">
                                 <div class="flex justify-between items-center">
                                     <h2 class="text-xl font-bold">Deine Vereine</h2>
