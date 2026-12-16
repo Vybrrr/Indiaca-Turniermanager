@@ -1,6 +1,6 @@
 <!-- 
     ========================================================================
-    VERSION: 6.13
+    VERSION: 6.14
     PROJEKT: Turnier & Vereinsmanager (Supabase Cloud Backend)
     BESCHREIBUNG: Trainings- & Eventmanagement für Teams (Zukunftsfilter,
                   Coach/Vertreter-Rechte, 👍/👎-Abstimmung, 3 Gruppen,
@@ -12,6 +12,7 @@
                   + Sportart-Filter auf der Startseite ("Vereine entdecken")
                   + Footer-Versionsnummer als Link auf ReleaseNotes.html (v6.12)
                   + Startseite als "Start" & Widget für nächsten Team-Event inkl. "mehr"-Button (v6.13)
+                  + Terminformular: Titel "Training" vorbelegt, 15-Min.-Takt & wöchentliche Serienplanung (2–10 Wochen) (v6.14)
     ========================================================================
 -->
 <!DOCTYPE html>
@@ -19,7 +20,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Turnier Manager - v6.13</title>
+    <title>Turnier Manager - v6.14</title>
     <link rel="icon" type="image/x-icon" href="./favicon.ico">
     <!-- Tailwind CSS CDN -->
     <script src="https://cdn.tailwindcss.com"></script>
@@ -427,12 +428,27 @@
         }
 
         // Formatiert einen ISO-Zeitstempel für <input type="datetime-local">
-        function toDatetimeLocalValue(isoString) {
-            if (!isoString) return '';
+        // Zerlegt einen ISO-Zeitstempel in Datum, Stunde (00-23) und Viertelstunde (00, 15, 30, 45)
+        function getQuarterHourDateTimeParts(isoString) {
+            if (!isoString) return { date: '', hour: '19', minute: '00' };
             const d = new Date(isoString);
-            if (isNaN(d.getTime())) return '';
+            if (isNaN(d.getTime())) return { date: '', hour: '19', minute: '00' };
             const pad = n => String(n).padStart(2, '0');
-            return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+            const roundedQuarter = (Math.round(d.getMinutes() / 15) * 15) % 60;
+            return {
+                date: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`,
+                hour: pad(d.getHours()),
+                minute: pad(roundedQuarter)
+            };
+        }
+
+        function addDaysToIsoDate(isoDateStr, days) {
+            if (!isoDateStr) return '';
+            const d = new Date(`${isoDateStr}T12:00:00`);
+            if (isNaN(d.getTime())) return isoDateStr;
+            d.setDate(d.getDate() + days);
+            const pad = n => String(n).padStart(2, '0');
+            return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
         }
 
         // =====================================================================
@@ -831,6 +847,7 @@
                                                 <div class="flex items-center gap-2">
                                                     ${canManage ? `
                                                         <button onclick="openTeamEventForm('${team.id}', '${ev.id}')" class="px-3 py-1.5 text-xs bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 rounded-xl font-medium">Bearbeiten</button>
+                                                        <button onclick="openTeamEventForm('${team.id}', '${ev.id}', true)" class="px-3 py-1.5 text-xs bg-brand-50 text-brand-700 dark:bg-gray-700 dark:text-brand-300 hover:bg-brand-100 rounded-xl font-medium">Serie planen</button>
                                                         <button onclick="handleDeleteTeamEvent('${ev.id}')" class="px-3 py-1.5 text-xs bg-red-50 text-red-600 hover:bg-red-100 rounded-xl font-medium">Löschen</button>
                                                     ` : ''}
                                                 </div>
@@ -920,43 +937,71 @@
             }
 
             const isEdit = state.activeEventId !== null;
+            const isSeriesFromExisting = isEdit && state.eventSeriesFromExisting === true;
             const ev = isEdit ? state.teamEvents.find(e => e.id === state.activeEventId) : {
-                title: '', event_type: 'Training', starts_at: '', location: '', notes: ''
+                title: 'Training', starts_at: '', location: '', notes: ''
             };
+
+            const parts = getQuarterHourDateTimeParts(ev ? ev.starts_at : '');
+            const defaultDate = isSeriesFromExisting && parts.date ? addDaysToIsoDate(parts.date, 7) : parts.date;
+            const hourOptions = Array.from({ length: 24 }, (_, h) => String(h).padStart(2, '0'));
+            const minuteOptions = ['00', '15', '30', '45'];
+
+            const headerTitle = isSeriesFromExisting
+                ? 'Terminserie aus Termin planen'
+                : (isEdit ? 'Termin bearbeiten' : 'Neuen Termin anlegen');
 
             return `
                 <div class="space-y-6 w-full">
-                    ${renderAppHeader(isEdit ? 'Termin bearbeiten' : 'Neuen Termin anlegen', true)}
+                    ${renderAppHeader(headerTitle, true)}
                     <main class="w-full max-w-xl mx-auto">
                         <div class="bg-white dark:bg-gray-800 rounded-2xl p-8 border shadow-sm">
                             <form onsubmit="handleSaveTeamEvent(event)" class="space-y-4">
                                 <div>
                                     <label class="block text-xs font-semibold mb-1">Titel / Bezeichnung</label>
-                                    <input type="text" id="ev-title" required placeholder="z. B. Hallentraining oder Freundschaftsspiel" value="${ev.title || ''}" class="w-full px-4 py-2 border rounded-xl dark:bg-gray-700 text-sm">
+                                    <input type="text" id="ev-title" required placeholder="z. B. Training oder Freundschaftsspiel" value="${(ev?.title || 'Training').replace(/"/g, '&quot;')}" class="w-full px-4 py-2 border rounded-xl dark:bg-gray-700 text-sm">
                                 </div>
                                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                     <div>
-                                        <label class="block text-xs font-semibold mb-1">Terminart</label>
-                                        <select id="ev-type" class="w-full px-4 py-2 border rounded-xl dark:bg-gray-700 text-sm">
-                                            <option value="Training" ${ev.event_type === 'Training' ? 'selected' : ''}>Training</option>
-                                            <option value="Veranstaltung" ${ev.event_type === 'Veranstaltung' ? 'selected' : ''}>Veranstaltung</option>
-                                        </select>
+                                        <label class="block text-xs font-semibold mb-1">Datum${isSeriesFromExisting ? ' (Start der neuen Serie)' : ''}</label>
+                                        <input type="date" id="ev-date" required value="${defaultDate}" class="w-full px-4 py-2 border rounded-xl dark:bg-gray-700 text-sm">
                                     </div>
                                     <div>
-                                        <label class="block text-xs font-semibold mb-1">Datum & Uhrzeit</label>
-                                        <input type="datetime-local" id="ev-starts-at" required value="${toDatetimeLocalValue(ev.starts_at)}" class="w-full px-4 py-2 border rounded-xl dark:bg-gray-700 text-sm">
+                                        <label class="block text-xs font-semibold mb-1">Uhrzeit (15-Min.-Takt)</label>
+                                        <div class="grid grid-cols-2 gap-2">
+                                            <select id="ev-hour" required class="w-full px-3 py-2 border rounded-xl dark:bg-gray-700 text-sm">
+                                                ${hourOptions.map(h => `<option value="${h}" ${parts.hour === h ? 'selected' : ''}>${h} Uhr</option>`).join('')}
+                                            </select>
+                                            <select id="ev-minute" required class="w-full px-3 py-2 border rounded-xl dark:bg-gray-700 text-sm">
+                                                ${minuteOptions.map(m => `<option value="${m}" ${parts.minute === m ? 'selected' : ''}>${m} Min.</option>`).join('')}
+                                            </select>
+                                        </div>
                                     </div>
                                 </div>
+                                ${(!isEdit || isSeriesFromExisting) ? `
+                                    <div>
+                                        <label class="block text-xs font-semibold mb-1">Wöchentliche Wiederholung</label>
+                                        <select id="ev-repeat-weeks" class="w-full px-4 py-2 border rounded-xl dark:bg-gray-700 text-sm">
+                                            ${!isSeriesFromExisting ? `<option value="1" selected>Einzeltermin (keine Wiederholung)</option>` : ''}
+                                            ${Array.from({ length: 9 }, (_, i) => i + 2).map(w => `
+                                                <option value="${w}" ${isSeriesFromExisting && w === 4 ? 'selected' : ''}>Serie über ${w} Wochen (wöchentlich)</option>
+                                            `).join('')}
+                                        </select>
+                                        <p class="text-[11px] text-gray-500 mt-1">Erstellt automatisch wöchentliche Folgetermine zur gleichen Uhrzeit.</p>
+                                    </div>
+                                ` : ''}
                                 <div>
                                     <label class="block text-xs font-semibold mb-1">Ort / Halle (optional)</label>
-                                    <input type="text" id="ev-location" value="${ev.location || ''}" class="w-full px-4 py-2 border rounded-xl dark:bg-gray-700 text-sm">
+                                    <input type="text" id="ev-location" value="${(ev?.location || '').replace(/"/g, '&quot;')}" class="w-full px-4 py-2 border rounded-xl dark:bg-gray-700 text-sm">
                                 </div>
                                 <div>
                                     <label class="block text-xs font-semibold mb-1">Hinweise (optional)</label>
-                                    <textarea id="ev-notes" rows="2" class="w-full px-4 py-2 border rounded-xl dark:bg-gray-700 text-sm">${ev.notes || ''}</textarea>
+                                    <textarea id="ev-notes" rows="2" class="w-full px-4 py-2 border rounded-xl dark:bg-gray-700 text-sm">${ev?.notes || ''}</textarea>
                                 </div>
                                 <p class="text-[11px] text-gray-500">Hinweis: Teammitglieder erhalten eine generische E-Mail ohne Termin-Details mit Link in die Team-Terminübersicht.</p>
-                                <button type="submit" class="w-full py-3 bg-brand-600 text-white rounded-xl shadow font-medium text-sm">Termin speichern</button>
+                                <button type="submit" class="w-full py-3 bg-brand-600 text-white rounded-xl shadow font-medium text-sm">
+                                    ${isSeriesFromExisting ? 'Terminserie erstellen' : 'Termin speichern'}
+                                </button>
                             </form>
                         </div>
                     </main>
@@ -1452,9 +1497,10 @@
             render();
         }
 
-        function openTeamEventForm(teamId, eventId) {
+        function openTeamEventForm(teamId, eventId, asSeries = false) {
             state.activeTeamId = teamId;
             state.activeEventId = eventId;
+            state.eventSeriesFromExisting = asSeries === true;
             state.currentScreen = 'edit-team-event';
             render();
         }
@@ -1516,37 +1562,68 @@
             if (!team || !canManageTeamEvents(team)) return alert("Keine Berechtigung.");
 
             const title = document.getElementById('ev-title').value.trim();
-            const event_type = document.getElementById('ev-type').value;
-            const startsLocal = document.getElementById('ev-starts-at').value;
+            const dateVal = document.getElementById('ev-date').value;
+            const hourVal = document.getElementById('ev-hour').value;
+            const minuteVal = document.getElementById('ev-minute').value;
             const location = document.getElementById('ev-location').value.trim();
             const notes = document.getElementById('ev-notes').value.trim();
+            const repeatWeeksEl = document.getElementById('ev-repeat-weeks');
+            const repeatWeeks = repeatWeeksEl ? parseInt(repeatWeeksEl.value, 10) || 1 : 1;
 
-            if (!title || !startsLocal) return alert("Bitte Titel sowie Datum und Uhrzeit ausfüllen.");
-            const starts_at = new Date(startsLocal).toISOString();
+            if (!title || !dateVal || !hourVal || !minuteVal) {
+                return alert("Bitte Titel sowie Datum und Uhrzeit ausfüllen.");
+            }
+
+            const baseDate = new Date(`${dateVal}T${hourVal}:${minuteVal}:00`);
+            if (isNaN(baseDate.getTime())) {
+                return alert("Ungültiges Datum oder ungültige Uhrzeit.");
+            }
 
             const isEdit = state.activeEventId !== null;
+            const existingEv = isEdit ? state.teamEvents.find(ev => ev.id === state.activeEventId) : null;
+            const event_type = (existingEv && existingEv.event_type) ? existingEv.event_type : 'Training';
             let dbError = null;
 
-            if (isEdit) {
+            if (isEdit && !state.eventSeriesFromExisting) {
                 const { error } = await supabaseClient
                     .from('team_events')
-                    .update({ title, event_type, starts_at, location, notes, updated_at: new Date().toISOString() })
+                    .update({
+                        title,
+                        event_type,
+                        starts_at: baseDate.toISOString(),
+                        location,
+                        notes,
+                        updated_at: new Date().toISOString()
+                    })
                     .eq('id', state.activeEventId);
                 dbError = error;
             } else {
+                const totalOccurrences = Math.min(Math.max(repeatWeeks, 1), 10);
+                const rowsToInsert = [];
+                for (let w = 0; w < totalOccurrences; w++) {
+                    const occurrenceDate = new Date(baseDate.getTime());
+                    occurrenceDate.setDate(occurrenceDate.getDate() + w * 7);
+                    rowsToInsert.push({
+                        team_id: team.id,
+                        title,
+                        event_type,
+                        starts_at: occurrenceDate.toISOString(),
+                        location,
+                        notes,
+                        created_by: state.currentUser.id
+                    });
+                }
                 const { error } = await supabaseClient
                     .from('team_events')
-                    .insert([{
-                        team_id: team.id,
-                        title, event_type, starts_at, location, notes,
-                        created_by: state.currentUser.id
-                    }]);
+                    .insert(rowsToInsert);
                 dbError = error;
             }
 
             if (dbError) return alert("Termin konnte nicht gespeichert werden: " + dbError.message);
 
-            await notifyTeamMembersGeneric(team, isEdit ? 'updated' : 'created');
+            const actionType = (isEdit && !state.eventSeriesFromExisting) ? 'updated' : 'created';
+            state.eventSeriesFromExisting = false;
+            await notifyTeamMembersGeneric(team, actionType);
             await loadTrainingData();
             state.currentScreen = 'team-events';
             render();
