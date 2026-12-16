@@ -1,6 +1,6 @@
 <!-- 
     ========================================================================
-    VERSION: 6.14
+    VERSION: 6.15
     PROJEKT: Turnier & Vereinsmanager (Supabase Cloud Backend)
     BESCHREIBUNG: Trainings- & Eventmanagement für Teams (Zukunftsfilter,
                   Coach/Vertreter-Rechte, 👍/👎-Abstimmung, 3 Gruppen,
@@ -13,6 +13,7 @@
                   + Footer-Versionsnummer als Link auf ReleaseNotes.html (v6.12)
                   + Startseite als "Start" & Widget für nächsten Team-Event inkl. "mehr"-Button (v6.13)
                   + Terminformular: Titel "Training" vorbelegt, 15-Min.-Takt & wöchentliche Serienplanung (2–10 Wochen) (v6.14)
+                  + Status-Farbverlauf auf Termin-Kacheln & Day/Night-Toggle rechts neben Abmelden (v6.15)
     ========================================================================
 -->
 <!DOCTYPE html>
@@ -53,7 +54,7 @@
             <button onclick="openModal('privacy')" class="hover:underline">Privacy Policy</button>
             <span>•</span>
             <button onclick="openModal('imprint')" class="hover:underline">Impressum</button>
-            <a href="./ReleaseNotes.html" class="text-[11px] font-semibold text-brand-600 dark:text-brand-400 hover:underline">v6.14</a>
+            <a href="./ReleaseNotes.html" class="text-[11px] font-semibold text-brand-600 dark:text-brand-400 hover:underline">v6.12</a>
         </div>
         <p class="mt-1">© 2026 Indiaca Turnier Manager</p>
     </footer>
@@ -503,7 +504,6 @@
                     <div class="flex flex-wrap items-center gap-2">
                         ${showBackToMain ? `<button onclick="goToMain()" class="px-3 py-2 text-xs font-medium bg-gray-100 dark:bg-gray-700 rounded-xl hover:bg-gray-200">&larr; Vereine-Start</button>` : ''}
                         <span class="font-bold text-sm px-2">${titleText}</span>
-                        ${renderThemeToggle()}
                         <button onclick="goToClubsAndTeams()" class="px-3 py-2 text-xs bg-brand-50 dark:bg-gray-700 text-brand-600 dark:text-brand-400 font-medium rounded-xl">Vereine & Teams</button>
                         <button onclick="goToTournaments()" class="px-3 py-2 text-xs bg-gray-100 dark:bg-gray-700 rounded-xl font-medium">Turniere</button>
                         <button onclick="goToProfile()" class="px-3 py-2 text-xs bg-gray-100 dark:bg-gray-700 rounded-xl font-medium">Profil</button>
@@ -518,6 +518,7 @@
                             <span class="font-semibold text-xs text-gray-800 dark:text-gray-100">${state.currentUser.nickname}</span>
                         </div>
                         <button onclick="logout()" class="ml-1 px-3 py-1.5 text-xs bg-red-50 hover:bg-red-100 text-red-600 rounded-xl font-medium transition">Abmelden</button>
+                        ${renderThemeToggle()}
                     </div>
                 </header>
             `;
@@ -678,8 +679,24 @@
                                     hour: '2-digit', minute: '2-digit'
                                 })
                                 : null;
+
+                            const myRsvp = nextEvent
+                                ? state.eventRsvps.find(r => r.event_id === nextEvent.id && (r.user_email || '').toLowerCase() === emailLower)
+                                : null;
+
+                            let cardBgClasses = 'bg-gray-50 dark:bg-gray-700/50 border-gray-100 dark:border-gray-700';
+                            if (nextEvent) {
+                                if (myRsvp?.status === 'yes') {
+                                    cardBgClasses = 'bg-gradient-to-r from-emerald-100 to-white dark:from-emerald-900/70 dark:to-black border-emerald-200 dark:border-emerald-800';
+                                } else if (myRsvp?.status === 'no') {
+                                    cardBgClasses = 'bg-gradient-to-r from-rose-100 to-white dark:from-rose-900/70 dark:to-black border-rose-200 dark:border-rose-800';
+                                } else {
+                                    cardBgClasses = 'bg-gradient-to-r from-amber-100 to-white dark:from-amber-900/70 dark:to-black border-amber-200 dark:border-amber-800';
+                                }
+                            }
+
                             return `
-                                <div class="flex justify-between items-center gap-3 bg-gray-50 dark:bg-gray-700/50 p-3.5 rounded-xl border border-gray-100 dark:border-gray-700">
+                                <div class="flex justify-between items-center gap-3 ${cardBgClasses} p-3.5 rounded-xl border">
                                     <div class="min-w-0 space-y-0.5">
                                         <div class="flex items-center gap-2 flex-wrap">
                                             <span class="font-bold text-xs text-brand-700 dark:text-brand-300">${team.name}</span>
