@@ -297,12 +297,19 @@
                 await supabaseClient.from('profiles').insert([newProfile]);
                 profile = newProfile;
             }
+            const isSiteAdmin = Boolean(
+                profile.is_site_admin === true ||
+                profile.is_admin === true ||
+                profile.role === 'site_admin' ||
+                profile.role === 'admin'
+            );
             state.currentUser = {
                 id: authUser.id,
                 email: authUser.email,
                 nickname: profile.nickname || authUser.email.split('@')[0],
                 selectedAvatarIndex: profile.avatar_index || 0,
-                avatar: AVATARS[profile.avatar_index || 0]
+                avatar: AVATARS[profile.avatar_index || 0],
+                isSiteAdmin
             };
         }
 
@@ -499,6 +506,7 @@
 
         function renderAppHeader(titleText, showBackToMain = false) {
             const allowTournamentCreate = canCreateTournament();
+            const isSiteAdmin = Boolean(state.currentUser?.isSiteAdmin);
             return `
                 <header class="bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700 px-6 py-4 flex flex-wrap justify-between items-center gap-3 shadow-sm w-full rounded-2xl">
                     <div class="flex flex-wrap items-center gap-2">
@@ -508,6 +516,7 @@
                         <button onclick="goToTournaments()" class="px-3 py-2 text-xs bg-gray-100 dark:bg-gray-700 rounded-xl font-medium">Turniere</button>
                         <button onclick="goToProfile()" class="px-3 py-2 text-xs bg-gray-100 dark:bg-gray-700 rounded-xl font-medium">Profil</button>
                         ${allowTournamentCreate ? `<button onclick="goToCreateTournament()" class="px-3 py-2 text-xs bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-medium shadow">+ Turnier</button>` : ''}
+                        ${isSiteAdmin ? `<a href="./SiteAdmin.html" class="px-3 py-2 text-xs bg-purple-600 hover:bg-purple-700 text-white rounded-xl font-medium shadow">Site-Admin</a>` : ''}
                     </div>
                     <div class="flex items-center gap-3">
                         <div class="w-9 h-9 rounded-full bg-gray-100 dark:bg-gray-700 overflow-hidden border flex items-center justify-center">
@@ -528,9 +537,11 @@
         // PROZESSSCHRITT 5: VEREINE-HUB (STARTSEITE)
         // =====================================================================
         function renderClubCard(c, isOwnSection = false) {
-            const isMember = c.members && c.members.includes(state.currentUser.email);
-            const isManager = c.managers && c.managers.includes(state.currentUser.email);
-            const isPending = c.pending_members && c.pending_members.includes(state.currentUser.email);
+            const myEmailLower = (state.currentUser.email || '').toLowerCase();
+            const isMember = Array.isArray(c.members) && c.members.some(m => String(m).toLowerCase() === myEmailLower);
+            const isManager = Array.isArray(c.managers) && c.managers.some(m => String(m).toLowerCase() === myEmailLower);
+            const isPending = Array.isArray(c.pending_members) && c.pending_members.some(m => String(m).toLowerCase() === myEmailLower);
+            const pendingMembers = Array.isArray(c.pending_members) ? c.pending_members : [];
             const clubTeams = state.teams.filter(t => t.club_id === c.id);
             const showTeams = isMember || isManager;
 
@@ -564,6 +575,20 @@
                             `}
                         </div>
                     </div>
+
+                    ${isManager && pendingMembers.length > 0 ? `
+                        <div class="bg-amber-50 dark:bg-amber-900/20 p-3 rounded-xl border border-amber-200 dark:border-amber-800 space-y-2">
+                            <p class="text-xs font-bold text-amber-800 dark:text-amber-300">Offene Beitrittsanfragen (${pendingMembers.length}):</p>
+                            <div class="flex flex-wrap gap-2">
+                                ${pendingMembers.map(email => `
+                                    <div class="flex items-center gap-2 bg-white dark:bg-gray-800 px-3 py-1 rounded-lg border text-xs">
+                                        <span>${getNickname(email)}</span>
+                                        <button onclick="acceptClubMember('${c.id}', '${email}')" class="bg-emerald-600 hover:bg-emerald-700 text-white px-2 py-0.5 rounded font-medium">Annehmen</button>
+                                    </div>
+                                `).join('')}
+                            </div>
+                        </div>
+                    ` : ''}
 
                     ${showTeams ? `
                         <div class="border-t border-gray-100 dark:border-gray-700 pt-3 space-y-2">
@@ -1875,7 +1900,11 @@
             const club = state.clubs.find(c => c.id === clubId);
             if (!club) return;
             const pending = [...new Set([...(club.pending_members || []), state.currentUser.email])];
-            await supabaseClient.from('clubs').update({ pending_members: pending }).eq('id', clubId);
+            const { error } = await supabaseClient.from('clubs').update({ pending_members: pending }).eq('id', clubId);
+            if (error) {
+                console.error("Beitrittsanfrage Verein fehlgeschlagen:", error);
+                return alert("Beitrittsanfrage konnte nicht gespeichert werden (RLS-Berechtigung prüfen): " + error.message);
+            }
             alert("Beitrittsanfrage gesendet!");
             await loadClubsAndTeams();
             render();
@@ -1884,9 +1913,10 @@
         async function acceptClubMember(clubId, email) {
             const club = state.clubs.find(c => c.id === clubId);
             if (!club) return;
-            const pending = (club.pending_members || []).filter(e => e !== email);
+            const pending = (club.pending_members || []).filter(e => e.toLowerCase() !== email.toLowerCase());
             const members = [...new Set([...(club.members || []), email])];
-            await supabaseClient.from('clubs').update({ pending_members: pending, members }).eq('id', clubId);
+            const { error } = await supabaseClient.from('clubs').update({ pending_members: pending, members }).eq('id', clubId);
+            if (error) return alert("Fehler beim Annehmen des Mitglieds: " + error.message);
             await loadClubsAndTeams();
             render();
         }
@@ -1895,12 +1925,15 @@
             const team = state.teams.find(t => t.id === teamId);
             if (!team) return;
             const pending = [...new Set([...(team.pending_members || []), state.currentUser.email])];
-            await supabaseClient.from('teams').update({ pending_members: pending }).eq('id', teamId);
+            const { error } = await supabaseClient.from('teams').update({ pending_members: pending }).eq('id', teamId);
+            if (error) {
+                console.error("Team-Beitrittsanfrage fehlgeschlagen:", error);
+                return alert("Team-Beitrittsanfrage konnte nicht gespeichert werden: " + error.message);
+            }
             alert("Team-Beitrittsanfrage gesendet!");
             await loadClubsAndTeams();
             render();
         }
-
         async function acceptTeamMember(teamId, email) {
             const team = state.teams.find(t => t.id === teamId);
             if (!team) return;
