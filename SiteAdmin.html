@@ -203,14 +203,36 @@
         // =====================================================================
         // PROZESSSCHRITT 3b: WEB-PUSH DIAGNOSE / TEST-PUSH (`send-push`)
         // =====================================================================
-        async function sendPushNotification({ recipients = [], title, body, url = './', testSelf = false, includeSelf = false }) {
+       async function sendPushNotification({ recipients = [], title, body, url = './', testSelf = false, includeSelf = false }) {
             try {
                 const { data, error } = await supabaseClient.functions.invoke('send-push', {
                     body: { recipients, title, body, url, testSelf, includeSelf }
                 });
                 if (error) {
-                    console.warn('Push-Versand Fehler:', error);
-                    return { error };
+                    let status = null;
+                    let detail = error.message || 'Unbekannter Fehler';
+                    if (error.context && typeof error.context.text === 'function') {
+                        status = error.context.status ?? null;
+                        try {
+                            const res = typeof error.context.clone === 'function' ? error.context.clone() : error.context;
+                            const rawBody = (await res.text()).slice(0, 300);
+                            if (rawBody) {
+                                try {
+                                    const parsed = JSON.parse(rawBody);
+                                    detail = parsed.error || parsed.message || parsed.msg || rawBody;
+                                    if (parsed.detail) detail += ` (${parsed.detail})`;
+                                } catch {
+                                    detail = rawBody;
+                                }
+                            }
+                        } catch {
+                            // Fallback auf error.message
+                        }
+                    }
+                    detail = String(detail).replace(/</g, '&lt;').replace(/>/g, '&gt;');
+                    const enrichedError = new Error(status ? `HTTP ${status}: ${detail}` : detail);
+                    console.warn('Push-Versand Fehler:', { status, detail, error });
+                    return { error: enrichedError };
                 }
                 return { data };
             } catch (err) {
