@@ -1,11 +1,14 @@
+SiteAdmin.html
+100 %
 <!--
     ========================================================================
-    VERSION: 1.0
+    VERSION: 1.1
     PROJEKT: Turnier & Vereinsmanager (Supabase Cloud Backend)
     DATEI: SiteAdmin.html
     BESCHREIBUNG: Zentrale Verwaltungsoberfläche für Site-Admins
                   (Nutzerübersicht, Sperren/Entsperren über `is_banned`,
-                   Schnellzugriff auf Release Notes & Haupt-App)
+                   Schnellzugriff auf Release Notes & Haupt-App,
+                   Push-Benachrichtigungs-Diagnose / Test-Push via `send-push`)
     ========================================================================
 -->
 <!DOCTYPE html>
@@ -49,7 +52,7 @@
             <span>•</span>
             <a href="./ReleaseNotes.html" class="hover:underline">Release Notes</a>
             <span>•</span>
-            <span class="text-[11px] font-semibold text-brand-600 dark:text-brand-400">SiteAdmin v1.0</span>
+            <span class="text-[11px] font-semibold text-brand-600 dark:text-brand-400">SiteAdmin v1.1</span>
         </div>
         <p class="mt-1">© 2026 Indiaca Turnier Manager</p>
     </footer>
@@ -72,7 +75,8 @@
             statusFilter: 'all', // 'all' | 'active' | 'banned'
             darkMode: localStorage.getItem('vtm_dark') === 'true',
             feedbackMessage: null,
-            feedbackType: 'success' // 'success' | 'error'
+            feedbackType: 'success', // 'success' | 'error'
+            pushTestSending: false
         };
 
         function applyTheme() {
@@ -195,6 +199,60 @@
                 : `Nutzer „${label}“ wurde wieder entsperrt.`;
 
             await loadProfiles();
+            render();
+        }
+
+        // =====================================================================
+        // PROZESSSCHRITT 3b: WEB-PUSH DIAGNOSE / TEST-PUSH (`send-push`)
+        // =====================================================================
+        async function sendPushNotification({ recipients = [], title, body, url = './', testSelf = false, includeSelf = false }) {
+            try {
+                const { data, error } = await supabaseClient.functions.invoke('send-push', {
+                    body: { recipients, title, body, url, testSelf, includeSelf }
+                });
+                if (error) {
+                    console.warn('Push-Versand Fehler:', error);
+                    return { error };
+                }
+                return { data };
+            } catch (err) {
+                console.warn('Edge Function send-push nicht erreichbar:', err);
+                return { error: err };
+            }
+        }
+
+        async function sendTestPushNotification() {
+            if (state.pushTestSending) return;
+            state.pushTestSending = true;
+            state.feedbackMessage = null;
+            render();
+
+            const targetUrl = new URL('./index.html', window.location.href).href;
+            const { data, error } = await sendPushNotification({
+                testSelf: true,
+                title: 'Test-Benachrichtigung',
+                body: 'Web Push funktioniert auf deinem Gerät!',
+                url: targetUrl
+            });
+
+            state.pushTestSending = false;
+
+            if (error) {
+                state.feedbackType = 'error';
+                state.feedbackMessage = 'Test-Push fehlgeschlagen: ' + (error.message || 'Edge Function „send-push“ nicht erreichbar (siehe Browser-Konsole).');
+                render();
+                return;
+            }
+
+            if (!data || data.matchedDevices === 0) {
+                state.feedbackType = 'error';
+                state.feedbackMessage = 'Kein registriertes Gerät für deinen Account gefunden. Bitte zuerst in der App (Profil) die Push-Benachrichtigungen aktivieren.';
+                render();
+                return;
+            }
+
+            state.feedbackType = data.failed > 0 && data.sent === 0 ? 'error' : 'success';
+            state.feedbackMessage = `Test-Push abgeschlossen – Gesendet: ${data.sent} | Abgelaufen entfernt: ${data.removed} | Fehler: ${data.failed}`;
             render();
         }
 
@@ -348,11 +406,33 @@
 
         function renderSupportSection() {
             return `
-                <section class="bg-white dark:bg-gray-800 p-6 rounded-2xl border border-gray-200 dark:border-gray-700 shadow-sm space-y-2">
-                    <h2 class="text-base font-bold">Weitere Support-Werkzeuge</h2>
-                    <p class="text-xs text-gray-500 dark:text-gray-400">
-                        Hier können bei Bedarf weitere Support-Aktionen ergänzt werden – Release Notes werden direkt auf der <a href="./ReleaseNotes.html" class="text-brand-600 dark:text-brand-400 hover:underline font-medium">Release-Notes-Seite</a> gepflegt.
-                    </p>
+                <section class="bg-white dark:bg-gray-800 p-6 rounded-2xl border border-gray-200 dark:border-gray-700 shadow-sm space-y-4">
+                    <div>
+                        <h2 class="text-base font-bold">Weitere Support-Werkzeuge</h2>
+                        <p class="text-xs text-gray-500 dark:text-gray-400">
+                            Release Notes werden direkt auf der <a href="./ReleaseNotes.html" class="text-brand-600 dark:text-brand-400 hover:underline font-medium">Release-Notes-Seite</a> gepflegt.
+                        </p>
+                    </div>
+                    <div class="pt-4 border-t border-gray-200 dark:border-gray-700 flex flex-wrap items-center justify-between gap-3">
+                        <div class="space-y-1">
+                            <h3 class="text-sm font-semibold">Web-Push Diagnose</h3>
+                            <p class="text-xs text-gray-500 dark:text-gray-400">
+                                Sendet über die Edge Function <code>send-push</code> eine Test-Benachrichtigung an alle für dein Konto registrierten Geräte.
+                            </p>
+                        </div>
+                        <button
+                            type="button"
+                            onclick="sendTestPushNotification()"
+                            ${state.pushTestSending ? 'disabled' : ''}
+                            class="px-4 py-2 rounded-xl text-xs font-medium shadow transition ${
+                                state.pushTestSending
+                                    ? 'bg-gray-300 dark:bg-gray-600 text-gray-500 dark:text-gray-300 cursor-not-allowed'
+                                    : 'bg-brand-600 hover:bg-brand-700 text-white'
+                            }"
+                        >
+                            ${state.pushTestSending ? 'Sende Test-Push…' : '🔔 Test-Push an mich senden'}
+                        </button>
+                    </div>
                 </section>
             `;
         }
@@ -409,3 +489,4 @@
     </script>
 </body>
 </html>
+"SiteAdmin.html" wird angezeigt.
