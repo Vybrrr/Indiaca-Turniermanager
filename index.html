@@ -1,19 +1,19 @@
-<!-- 
+<!--
     ========================================================================
-    VERSION: 6.15
+    VERSION: 6.16
     PROJEKT: Turnier & Vereinsmanager (Supabase Cloud Backend)
+    DATEI: index.html
     BESCHREIBUNG: Trainings- & Eventmanagement für Teams (Zukunftsfilter,
                   Coach/Vertreter-Rechte, 👍/👎-Abstimmung, 3 Gruppen,
                   Textkommentare & generische E-Mail-Benachrichtigung)
-                  + Sportarten-Zuordnung für Vereine (Vereinsabteilungen)
+                  + Sportarten-Zuordnung für Vereine & Teams (`club_sports`, `teams.sport_id`)
                   + Vereinsauswahl im Team-Formular auf eigene Vereine begrenzt
-                  + Sportart-Auswahl (1 Sportart) pro Team (teams.sport_id)
-                  + Code-Bereinigung, Syntax-Fix & strukturierte Kommentare
-                  + Sportart-Filter auf der Startseite ("Vereine entdecken")
-                  + Footer-Versionsnummer als Link auf ReleaseNotes.html (v6.12)
-                  + Startseite als "Start" & Widget für nächsten Team-Event inkl. "mehr"-Button (v6.13)
-                  + Terminformular: Titel "Training" vorbelegt, 15-Min.-Takt & wöchentliche Serienplanung (2–10 Wochen) (v6.14)
-                  + Status-Farbverlauf auf Termin-Kacheln & Day/Night-Toggle rechts neben Abmelden (v6.15)
+                  + Sportart-Filter & Sortierung auf der Startseite ("Start")
+                  + Widget für nächsten Team-Event inkl. Status-Farbverlauf & "mehr"-Button
+                  + Terminformular: Titel "Training" vorbelegt, 15-Min.-Takt & Serienplanung (2–10 Wochen)
+                  + Footer-Versionsnummer als Link auf ReleaseNotes.html & Day/Night-Toggle neben Abmelden
+                  + PWA-Meta-Tags, Web-Push-Opt-in im Profil & Push-Versand via `send-push` (v6.16)
+                  + Code-, Kommentar- & Einrückungsbereinigung (v6.16)
     ========================================================================
 -->
 <!DOCTYPE html>
@@ -21,8 +21,14 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Turnier Manager - v6.15</title>
+    <title>Turnier Manager - v6.16</title>
     <link rel="icon" type="image/x-icon" href="./favicon.ico">
+    <link rel="manifest" href="./manifest.json">
+    <meta name="theme-color" content="#2563eb">
+    <link rel="apple-touch-icon" href="./icon-192.png">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
+    <meta name="apple-mobile-web-app-title" content="TurnierMgr">
     <!-- Tailwind CSS CDN -->
     <script src="https://cdn.tailwindcss.com"></script>
     <!-- Supabase JS SDK -->
@@ -37,13 +43,13 @@
                     }
                 }
             }
-        }
+        };
     </script>
 </head>
 <body class="bg-gray-50 dark:bg-gray-900 text-gray-800 dark:text-gray-100 font-sans min-h-screen flex flex-col justify-between transition-colors duration-200">
 
     <!-- =====================================================================
-         PROZESSSCHRITT 0: APP CONTAINER & GLOBALES FOOTER-LAYOUT
+         PROZESSSCHRITT 0: APP-CONTAINER, FOOTER & MODALS
          ===================================================================== -->
     <div id="app" class="flex-grow flex flex-col justify-between w-full max-w-5xl mx-auto p-4">
         <div class="animate-spin rounded-full h-8 w-8 border-b-2 border-brand-600 m-auto"></div>
@@ -54,7 +60,8 @@
             <button onclick="openModal('privacy')" class="hover:underline">Privacy Policy</button>
             <span>•</span>
             <button onclick="openModal('imprint')" class="hover:underline">Impressum</button>
-            <a href="./ReleaseNotes.html" class="text-[11px] font-semibold text-brand-600 dark:text-brand-400 hover:underline">v6.15</a>
+            <span>•</span>
+            <a href="./ReleaseNotes.html" class="text-[11px] font-semibold text-brand-600 dark:text-brand-400 hover:underline">v6.16</a>
         </div>
         <p class="mt-1">© 2026 Indiaca Turnier Manager</p>
     </footer>
@@ -69,24 +76,28 @@
 
     <script>
         // =====================================================================
-        // PROZESSSCHRITT 1: SUPABASE-KONFIGURATION, GLOBALER STATE & THEME
+        // PROZESSSCHRITT 1: SUPABASE-KONFIGURATION, VAPID, STATE & THEME
         // =====================================================================
         const SUPABASE_URL = 'https://tmwbxykmzmhoszmvxpxe.supabase.co';
         const SUPABASE_ANON_KEY = 'sb_publishable_LEgAIw7A8z6Ad773wrfetw_b2Z0NruV';
 
+        // Öffentlicher VAPID-Schlüssel (87 Zeichen, URL-sicheres Base64 ohne "=" — niemals den Private Key hier eintragen!)
+        const VAPID_PUBLIC_KEY = 'DEIN_VAPID_PUBLIC_KEY_HIER_EINSETZEN';
+
         const supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
-        // Zentraler Anwendungszustand (Navigation, Sortierung & gecachte Datenbank-Tabellen)
+        // Zentraler Anwendungszustand (Navigation, Filter, Sortierung & gecachte Datenbank-Tabellen)
         let state = {
-            currentScreen: 'loading', // 'auth', 'main', 'tournaments', 'create-tournament', 'detail-tournament', 'profile', 'clubs-teams', 'edit-club', 'edit-team', 'team-events', 'edit-team-event'
-            clubSortBy: 'name',          // 'name' | 'city' | 'zip'
-            clubSortDir: 'asc',          // 'asc' | 'desc'
-            clubSportFilter: 'all',      // 'all' | <sport_id>
+            currentScreen: 'loading',       // 'auth' | 'main' | 'tournaments' | 'create-tournament' | 'detail-tournament' | 'profile' | 'clubs-teams' | 'edit-club' | 'edit-team' | 'team-events' | 'edit-team-event'
+            clubSortBy: 'name',             // 'name' | 'city' | 'zip'
+            clubSortDir: 'asc',             // 'asc' | 'desc'
+            clubSportFilter: 'all',         // 'all' | <sport_id>
             currentUser: null,
             activeTournamentId: null,
             activeClubId: null,
             activeTeamId: null,
             activeEventId: null,
+            eventSeriesFromExisting: false,
             darkMode: localStorage.getItem('vtm_dark') === 'true',
             tournaments: [],
             clubs: [],
@@ -134,10 +145,140 @@
         }
 
         // =====================================================================
-        // PROZESSSCHRITT 2: SPORTARTEN- & VEREINSABTEILUNGS-LOGIK
+        // PROZESSSCHRITT 2: WEB-PUSH & SERVICE-WORKER-LOGIK (`send-push`)
         // =====================================================================
 
-        // Lädt alle verfügbaren Sportarten (sports) und Vereins-Zuordnungen (club_sports)
+        // Bereinigt und konvertiert den URL-sicheren Base64-VAPID-Key in ein Uint8Array
+        function urlBase64ToUint8Array(base64String) {
+            const clean = String(base64String || '')
+                .trim()
+                .replace(/\s+/g, '')
+                .replace(/=/g, '')
+                .replace(/\+/g, '-')
+                .replace(/\//g, '_');
+            const padding = '='.repeat((4 - (clean.length % 4)) % 4);
+            const base64 = (clean + padding).replace(/-/g, '+').replace(/_/g, '/');
+            const rawData = window.atob(base64);
+            const outputArray = new Uint8Array(rawData.length);
+            for (let i = 0; i < rawData.length; ++i) {
+                outputArray[i] = rawData.charCodeAt(i);
+            }
+            return outputArray;
+        }
+
+        // Ermittelt Browser-Unterstützung, iOS-Standalone-Status und Berechtigungsstand
+        function getPushSupportInfo() {
+            const isSupported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+            const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
+            const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+            return {
+                isSupported,
+                isIOS,
+                isStandalone,
+                permission: isSupported ? Notification.permission : 'unsupported'
+            };
+        }
+
+        // Registriert den Service Worker und speichert das Gerät in `push_subscriptions`
+        async function enablePushNotifications() {
+            const info = getPushSupportInfo();
+            if (!info.isSupported) {
+                return alert('Dieser Browser unterstützt keine Push-Benachrichtigungen. Auf dem iPhone die App bitte zuerst über „Teilen → Zum Home-Bildschirm“ installieren.');
+            }
+            if (info.isIOS && !info.isStandalone) {
+                return alert('Auf dem iPhone funktionieren Push-Benachrichtigungen erst, wenn die App über „Teilen → Zum Home-Bildschirm“ gestartet wird.');
+            }
+
+            const cleanedKey = String(VAPID_PUBLIC_KEY || '').trim().replace(/\s+/g, '').replace(/=/g, '');
+            if (!cleanedKey || cleanedKey.startsWith('DEIN_')) {
+                return alert('Bitte zuerst den VAPID_PUBLIC_KEY in index.html hinterlegen.');
+            }
+
+            try {
+                const permission = await Notification.requestPermission();
+                if (permission !== 'granted') {
+                    return alert('Benachrichtigungen wurden nicht erlaubt.');
+                }
+
+                const registration = await navigator.serviceWorker.register('./sw.js');
+                await navigator.serviceWorker.ready;
+
+                const existingSub = await registration.pushManager.getSubscription();
+                const subscription = existingSub || await registration.pushManager.subscribe({
+                    userVisibleOnly: true,
+                    applicationServerKey: urlBase64ToUint8Array(cleanedKey)
+                });
+
+                const subJson = subscription.toJSON();
+                if (!subJson?.endpoint || !subJson?.keys?.p256dh || !subJson?.keys?.auth) {
+                    throw new Error('Ungültige Push-Subscription vom Browser erhalten.');
+                }
+
+                const { error } = await supabaseClient
+                    .from('push_subscriptions')
+                    .upsert([{
+                        user_id: state.currentUser.id,
+                        user_email: state.currentUser.email,
+                        endpoint: subJson.endpoint,
+                        p256dh: subJson.keys.p256dh,
+                        auth: subJson.keys.auth,
+                        user_agent: navigator.userAgent
+                    }], { onConflict: 'endpoint' });
+
+                if (error) {
+                    return alert('Fehler beim Speichern des Geräts: ' + error.message);
+                }
+
+                alert('Push-Benachrichtigungen sind auf diesem Gerät aktiv!');
+                render();
+            } catch (err) {
+                console.error('Push-Aktivierung fehlgeschlagen:', err);
+                alert('Push-Benachrichtigungen konnten nicht aktiviert werden: ' + err.message);
+            }
+        }
+
+        // Ruft die Edge Function `send-push` auf und liest bei Fehlern HTTP-Status & Detail aus `error.context`
+        async function sendPushNotification({ recipients = [], title, body, url = './', testSelf = false, includeSelf = false }) {
+            try {
+                const { data, error } = await supabaseClient.functions.invoke('send-push', {
+                    body: { recipients, title, body, url, testSelf, includeSelf }
+                });
+                if (error) {
+                    let status = null;
+                    let detail = error.message || 'Unbekannter Fehler';
+                    if (error.context && typeof error.context.text === 'function') {
+                        status = error.context.status ?? null;
+                        try {
+                            const res = typeof error.context.clone === 'function' ? error.context.clone() : error.context;
+                            const rawBody = (await res.text()).slice(0, 300);
+                            if (rawBody) {
+                                try {
+                                    const parsed = JSON.parse(rawBody);
+                                    detail = parsed.error || parsed.message || parsed.msg || rawBody;
+                                    if (parsed.detail) detail += ` (${parsed.detail})`;
+                                } catch {
+                                    detail = rawBody;
+                                }
+                            }
+                        } catch {
+                            // Fallback auf error.message
+                        }
+                    }
+                    console.warn('Push-Versand Fehler:', status ? `HTTP ${status}: ${detail}` : detail, error);
+                    return null;
+                }
+                return data;
+            } catch (err) {
+                console.warn('Edge Function send-push nicht erreichbar:', err);
+                return null;
+            }
+        }
+
+        // =====================================================================
+        // PROZESSSCHRITT 3: SPORTARTEN- & VEREINSABTEILUNGS-LOGIK
+        // =====================================================================
+
+        // Lädt alle verfügbaren Sportarten (`sports`) und Vereins-Zuordnungen (`club_sports`)
         async function loadSportsAndClubSports() {
             const [{ data: sportsRows, error: sportsErr }, { data: clubSportRows, error: csErr }] = await Promise.all([
                 supabaseClient.from('sports').select('*').order('name', { ascending: true }),
@@ -157,7 +298,7 @@
             return state.sports.filter(s => sportIds.includes(s.id));
         }
 
-        // Liefert das Sportart-Objekt für ein Team (teams.sport_id)
+        // Liefert das Sportart-Objekt für ein Team (`teams.sport_id`)
         function getTeamSport(team) {
             if (!team || !team.sport_id) return null;
             return state.sports.find(s => s.id === team.sport_id) || null;
@@ -174,7 +315,7 @@
         async function toggleClubSportAssignment(clubId, sportId, isAssigned) {
             const club = state.clubs.find(c => c.id === clubId);
             if (!isClubManagerByEmail(club)) {
-                return alert("Nur Vereinsmanager dürfen die Sportarten dieses Vereins ändern.");
+                return alert('Nur Vereinsmanager dürfen die Sportarten dieses Vereins ändern.');
             }
 
             let dbError = null;
@@ -193,7 +334,7 @@
             }
 
             if (dbError) {
-                return alert("Sportart-Zuordnung konnte nicht gespeichert werden: " + dbError.message);
+                return alert('Sportart-Zuordnung konnte nicht gespeichert werden: ' + dbError.message);
             }
 
             await loadSportsAndClubSports();
@@ -260,10 +401,15 @@
         }
 
         // =====================================================================
-        // PROZESSSCHRITT 3: APP-INITIALISIERUNG, DATENLADEN & BERECHTIGUNGEN
+        // PROZESSSCHRITT 4: APP-INITIALISIERUNG, DATENLADEN & BERECHTIGUNGEN
         // =====================================================================
         async function initApp() {
             applyTheme();
+
+            if ('serviceWorker' in navigator) {
+                navigator.serviceWorker.register('./sw.js').catch(() => {});
+            }
+
             const { data: { session } } = await supabaseClient.auth.getSession();
 
             if (session) {
@@ -274,7 +420,7 @@
                 await loadSportsAndClubSports();
                 await loadTrainingData();
 
-                // Optionaler Deep-Link aus E-Mail: #team=<teamId>
+                // Optionaler Deep-Link aus E-Mail oder Push-Mitteilung: #team=<teamId>
                 const hashParams = new URLSearchParams((window.location.hash || '').replace(/^#/, ''));
                 const deepTeamId = hashParams.get('team');
                 if (deepTeamId && state.teams.some(t => t.id === deepTeamId)) {
@@ -293,23 +439,21 @@
         async function loadUserData(authUser) {
             let { data: profile } = await supabaseClient.from('profiles').select('*').eq('id', authUser.id).single();
             if (!profile) {
-                const newProfile = { id: authUser.id, email: authUser.email, avatar_index: 0, nickname: authUser.email.split('@')[0] };
+                const newProfile = {
+                    id: authUser.id,
+                    email: authUser.email,
+                    avatar_index: 0,
+                    nickname: authUser.email.split('@')[0]
+                };
                 await supabaseClient.from('profiles').insert([newProfile]);
                 profile = newProfile;
             }
-            const isSiteAdmin = Boolean(
-                profile.is_site_admin === true ||
-                profile.is_admin === true ||
-                profile.role === 'site_admin' ||
-                profile.role === 'admin'
-            );
             state.currentUser = {
                 id: authUser.id,
                 email: authUser.email,
                 nickname: profile.nickname || authUser.email.split('@')[0],
                 selectedAvatarIndex: profile.avatar_index || 0,
-                avatar: AVATARS[profile.avatar_index || 0],
-                isSiteAdmin
+                avatar: AVATARS[profile.avatar_index || 0]
             };
         }
 
@@ -423,7 +567,7 @@
             render();
         }
 
-        // Prüft, ob ein Verein die gewählte Sportart anbietet (über club_sports oder über mindestens ein Team)
+        // Prüft, ob ein Verein die gewählte Sportart anbietet (`club_sports` oder Team-Zuordnung)
         function clubMatchesSportFilter(club) {
             if (!state.clubSportFilter || state.clubSportFilter === 'all') return true;
             const hasClubSport = state.clubSports.some(
@@ -435,8 +579,7 @@
             );
         }
 
-        // Formatiert einen ISO-Zeitstempel für <input type="datetime-local">
-        // Zerlegt einen ISO-Zeitstempel in Datum, Stunde (00-23) und Viertelstunde (00, 15, 30, 45)
+        // Zerlegt einen ISO-Zeitstempel in Datum, Stunde (00–23) und Viertelstunde (00, 15, 30, 45)
         function getQuarterHourDateTimeParts(isoString) {
             if (!isoString) return { date: '', hour: '19', minute: '00' };
             const d = new Date(isoString);
@@ -450,6 +593,7 @@
             };
         }
 
+        // Addiert eine Anzahl von Tagen zu einem YYYY-MM-DD-String
         function addDaysToIsoDate(isoDateStr, days) {
             if (!isoDateStr) return '';
             const d = new Date(`${isoDateStr}T12:00:00`);
@@ -460,7 +604,7 @@
         }
 
         // =====================================================================
-        // PROZESSSCHRITT 4: ZENTRALE RENDER-ENGINE & HEADER-KOMPONENTE
+        // PROZESSSCHRITT 5: ZENTRALE RENDER-ENGINE & HEADER-KOMPONENTE
         // =====================================================================
         function render() {
             const app = document.getElementById('app');
@@ -506,27 +650,25 @@
 
         function renderAppHeader(titleText, showBackToMain = false) {
             const allowTournamentCreate = canCreateTournament();
-            const isSiteAdmin = Boolean(state.currentUser?.isSiteAdmin);
             return `
                 <header class="bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700 px-6 py-4 flex flex-wrap justify-between items-center gap-3 shadow-sm w-full rounded-2xl">
                     <div class="flex flex-wrap items-center gap-2">
-                        ${showBackToMain ? `<button onclick="goToMain()" class="px-3 py-2 text-xs font-medium bg-gray-100 dark:bg-gray-700 rounded-xl hover:bg-gray-200">&larr; Vereine-Start</button>` : ''}
+                        ${showBackToMain ? `<button onclick="goToMain()" class="px-3 py-2 text-xs font-medium bg-gray-100 dark:bg-gray-700 rounded-xl hover:bg-gray-200 dark:hover:bg-gray-600 transition">&larr; Vereine-Start</button>` : ''}
                         <span class="font-bold text-sm px-2">${titleText}</span>
                         <button onclick="goToClubsAndTeams()" class="px-3 py-2 text-xs bg-brand-50 dark:bg-gray-700 text-brand-600 dark:text-brand-400 font-medium rounded-xl">Vereine & Teams</button>
                         <button onclick="goToTournaments()" class="px-3 py-2 text-xs bg-gray-100 dark:bg-gray-700 rounded-xl font-medium">Turniere</button>
                         <button onclick="goToProfile()" class="px-3 py-2 text-xs bg-gray-100 dark:bg-gray-700 rounded-xl font-medium">Profil</button>
                         ${allowTournamentCreate ? `<button onclick="goToCreateTournament()" class="px-3 py-2 text-xs bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-medium shadow">+ Turnier</button>` : ''}
-                        ${isSiteAdmin ? `<a href="./SiteAdmin.html" class="px-3 py-2 text-xs bg-purple-600 hover:bg-purple-700 text-white rounded-xl font-medium shadow">Site-Admin</a>` : ''}
                     </div>
                     <div class="flex items-center gap-3">
-                        <div class="w-9 h-9 rounded-full bg-gray-100 dark:bg-gray-700 overflow-hidden border flex items-center justify-center">
+                        <div class="w-9 h-9 rounded-full bg-gray-100 dark:bg-gray-700 overflow-hidden border border-gray-200 dark:border-gray-600 flex items-center justify-center">
                             ${state.currentUser.avatar}
                         </div>
                         <div>
                             <span class="block text-[10px] text-gray-500 dark:text-gray-400">Angemeldet als</span>
                             <span class="font-semibold text-xs text-gray-800 dark:text-gray-100">${state.currentUser.nickname}</span>
                         </div>
-                        <button onclick="logout()" class="ml-1 px-3 py-1.5 text-xs bg-red-50 hover:bg-red-100 text-red-600 rounded-xl font-medium transition">Abmelden</button>
+                        <button onclick="logout()" class="ml-1 px-3 py-1.5 text-xs bg-red-50 hover:bg-red-100 dark:bg-red-900/30 dark:hover:bg-red-900/50 text-red-600 dark:text-red-300 rounded-xl font-medium transition">Abmelden</button>
                         ${renderThemeToggle()}
                     </div>
                 </header>
@@ -534,14 +676,12 @@
         }
 
         // =====================================================================
-        // PROZESSSCHRITT 5: VEREINE-HUB (STARTSEITE)
+        // PROZESSSCHRITT 6: VEREINE-HUB (STARTSEITE)
         // =====================================================================
         function renderClubCard(c, isOwnSection = false) {
-            const myEmailLower = (state.currentUser.email || '').toLowerCase();
-            const isMember = Array.isArray(c.members) && c.members.some(m => String(m).toLowerCase() === myEmailLower);
-            const isManager = Array.isArray(c.managers) && c.managers.some(m => String(m).toLowerCase() === myEmailLower);
-            const isPending = Array.isArray(c.pending_members) && c.pending_members.some(m => String(m).toLowerCase() === myEmailLower);
-            const pendingMembers = Array.isArray(c.pending_members) ? c.pending_members : [];
+            const isMember = c.members && c.members.includes(state.currentUser.email);
+            const isManager = c.managers && c.managers.includes(state.currentUser.email);
+            const isPending = c.pending_members && c.pending_members.includes(state.currentUser.email);
             const clubTeams = state.teams.filter(t => t.club_id === c.id);
             const showTeams = isMember || isManager;
 
@@ -550,7 +690,7 @@
                     <div class="flex flex-wrap justify-between items-start gap-4">
                         <div class="flex items-start gap-4">
                             ${c.logo_url
-                                ? `<img src="${c.logo_url}" alt="Logo ${c.name}" class="w-14 h-14 object-cover rounded-xl border shrink-0">`
+                                ? `<img src="${c.logo_url}" alt="Logo ${c.name}" class="w-14 h-14 object-cover rounded-xl border border-gray-200 dark:border-gray-600 shrink-0">`
                                 : `<div class="w-14 h-14 rounded-xl bg-gray-100 dark:bg-gray-700 flex items-center justify-center text-xs font-bold text-gray-400 shrink-0">LOGO</div>`
                             }
                             <div class="space-y-1">
@@ -560,7 +700,7 @@
                                     ${!isManager && isMember ? `<span class="text-[11px] bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full font-medium">ClubMember</span>` : ''}
                                 </div>
                                 <p class="text-xs text-gray-500">📍 ${c.zip_code || '-'} ${c.city || ''}</p>
-                                ${c.website_url ? `<p class="text-xs"><a href="${c.website_url}" target="_blank" rel="noopener noreferrer" class="text-brand-600 hover:underline">🌐 Vereins-Homepage</a></p>` : ''}
+                                ${c.website_url ? `<p class="text-xs"><a href="${c.website_url}" target="_blank" rel="noopener noreferrer" class="text-brand-600 dark:text-brand-400 hover:underline">🌐 Vereins-Homepage</a></p>` : ''}
                                 <p class="text-[11px] text-gray-500">Manager: ${(c.managers || []).map(m => getNickname(m)).join(', ') || '-'}</p>
                                 ${renderClubSportsBadges(c.id)}
                             </div>
@@ -575,20 +715,6 @@
                             `}
                         </div>
                     </div>
-
-                    ${isManager && pendingMembers.length > 0 ? `
-                        <div class="bg-amber-50 dark:bg-amber-900/20 p-3 rounded-xl border border-amber-200 dark:border-amber-800 space-y-2">
-                            <p class="text-xs font-bold text-amber-800 dark:text-amber-300">Offene Beitrittsanfragen (${pendingMembers.length}):</p>
-                            <div class="flex flex-wrap gap-2">
-                                ${pendingMembers.map(email => `
-                                    <div class="flex items-center gap-2 bg-white dark:bg-gray-800 px-3 py-1 rounded-lg border text-xs">
-                                        <span>${getNickname(email)}</span>
-                                        <button onclick="acceptClubMember('${c.id}', '${email}')" class="bg-emerald-600 hover:bg-emerald-700 text-white px-2 py-0.5 rounded font-medium">Annehmen</button>
-                                    </div>
-                                `).join('')}
-                            </div>
-                        </div>
-                    ` : ''}
 
                     ${showTeams ? `
                         <div class="border-t border-gray-100 dark:border-gray-700 pt-3 space-y-2">
@@ -609,7 +735,7 @@
                                                         ${renderTeamSportBadge(t)}
                                                     </div>
                                                     <span class="text-xs text-gray-500 block">${t.description || 'Keine Beschreibung'}</span>
-                                                    <span class="text-[10px] text-emerald-600">Coach: ${(t.coaches || []).map(co => getNickname(co)).join(', ')}</span>
+                                                    <span class="text-[10px] text-emerald-600 dark:text-emerald-400">Coach: ${(t.coaches || []).map(co => getNickname(co)).join(', ')}</span>
                                                 </div>
                                                 <div class="flex items-center gap-2">
                                                     ${isInTeam ? `
@@ -762,7 +888,8 @@
 
                     <main class="w-full space-y-8">
                         ${ownClubs.length > 0 ? `
-                        ${renderNextTeamEventsWidget()}
+                            ${renderNextTeamEventsWidget()}
+
                             <section class="space-y-4">
                                 <div class="flex justify-between items-center">
                                     <h2 class="text-xl font-bold">Deine Vereine</h2>
@@ -788,8 +915,7 @@
                             </section>
                         ` : `
                             <section class="space-y-4">
-
-                                <div class="bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 rounded-2xl p-4 text-xs text-blue-900 dark:text-blue-100">
+                                <div class="bg-brand-50 dark:bg-brand-900/20 border border-brand-200 dark:border-brand-800 rounded-2xl p-4 text-xs text-brand-900 dark:text-brand-200">
                                     Willkommen! Hier findest du alle veröffentlichten Vereine. Stelle eine Beitrittsanfrage bei einem Verein, um dessen Teams zu sehen und Team-Mitgliedschaften anzufragen.
                                 </div>
                                 <div class="flex flex-wrap justify-between items-center gap-3">
@@ -811,7 +937,7 @@
         }
 
         // =====================================================================
-        // PROZESSSCHRITT 6: TRAININGS- & EVENTMANAGEMENT FÜR TEAMS
+        // PROZESSSCHRITT 7: TRAININGS- & EVENTMANAGEMENT FÜR TEAMS
         // =====================================================================
         function renderTeamEventsScreen() {
             const team = state.teams.find(t => t.id === state.activeTeamId);
@@ -819,7 +945,7 @@
                 return `
                     <div class="space-y-6 w-full">
                         ${renderAppHeader('Team nicht gefunden', true)}
-                        <div class="bg-white dark:bg-gray-800 p-6 rounded-2xl border text-xs">Team existiert nicht mehr.</div>
+                        <div class="bg-white dark:bg-gray-800 p-6 rounded-2xl border border-gray-200 dark:border-gray-700 text-xs">Team existiert nicht mehr.</div>
                     </div>
                 `;
             }
@@ -840,7 +966,7 @@
                     ${renderAppHeader(`Termine: ${team.name}`, true)}
 
                     <main class="w-full space-y-6">
-                        <div class="bg-white dark:bg-gray-800 p-5 rounded-2xl border dark:border-gray-700 flex flex-wrap justify-between items-center gap-4">
+                        <div class="bg-white dark:bg-gray-800 p-5 rounded-2xl border border-gray-200 dark:border-gray-700 flex flex-wrap justify-between items-center gap-4">
                             <div>
                                 <h2 class="text-xl font-bold flex items-center gap-2 flex-wrap">
                                     <span>${team.name} – Trainings & Veranstaltungen</span>
@@ -855,7 +981,7 @@
                         </div>
 
                         ${upcomingEvents.length === 0 ? `
-                            <div class="bg-white dark:bg-gray-800 p-8 rounded-2xl border dark:border-gray-700 text-center text-xs text-gray-500">
+                            <div class="bg-white dark:bg-gray-800 p-8 rounded-2xl border border-gray-200 dark:border-gray-700 text-center text-xs text-gray-500">
                                 Aktuell sind keine zukünftigen Trainings- oder Veranstaltungstermine eingetragen.
                             </div>
                         ` : `
@@ -876,7 +1002,7 @@
 
                                     return `
                                         <article class="bg-white dark:bg-gray-800 p-6 rounded-2xl border border-gray-200 dark:border-gray-700 shadow-sm space-y-5">
-                                            <!-- Kopfbereich & Coach/Vertreter-Aktion -->
+                                            <!-- Kopfbereich & Coach/Vertreter-Aktionen -->
                                             <div class="flex flex-wrap justify-between items-start gap-4">
                                                 <div class="space-y-1">
                                                     <div class="flex items-center gap-2 flex-wrap">
@@ -889,9 +1015,9 @@
                                                 </div>
                                                 <div class="flex items-center gap-2">
                                                     ${canManage ? `
-                                                        <button onclick="openTeamEventForm('${team.id}', '${ev.id}')" class="px-3 py-1.5 text-xs bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 rounded-xl font-medium">Bearbeiten</button>
-                                                        <button onclick="openTeamEventForm('${team.id}', '${ev.id}', true)" class="px-3 py-1.5 text-xs bg-brand-50 text-brand-700 dark:bg-gray-700 dark:text-brand-300 hover:bg-brand-100 rounded-xl font-medium">Serie planen</button>
-                                                        <button onclick="handleDeleteTeamEvent('${ev.id}')" class="px-3 py-1.5 text-xs bg-red-50 text-red-600 hover:bg-red-100 rounded-xl font-medium">Löschen</button>
+                                                        <button onclick="openTeamEventForm('${team.id}', '${ev.id}')" class="px-3 py-1.5 text-xs bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 rounded-xl font-medium">Bearbeiten</button>
+                                                        <button onclick="openTeamEventForm('${team.id}', '${ev.id}', true)" class="px-3 py-1.5 text-xs bg-brand-50 text-brand-700 dark:bg-gray-700 dark:text-brand-300 hover:bg-brand-100 dark:hover:bg-gray-600 rounded-xl font-medium">Serie planen</button>
+                                                        <button onclick="handleDeleteTeamEvent('${ev.id}')" class="px-3 py-1.5 text-xs bg-red-50 text-red-600 dark:bg-red-900/30 dark:text-red-300 hover:bg-red-100 rounded-xl font-medium">Löschen</button>
                                                     ` : ''}
                                                 </div>
                                             </div>
@@ -907,26 +1033,26 @@
                                                 </button>
                                             </div>
 
-                                            <!-- Alle 3 Gruppen für alle Team-Mitglieder einsehbar -->
+                                            <!-- Alle 3 Rückmelde-Gruppen für alle Team-Mitglieder einsehbar -->
                                             <div class="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
                                                 <div class="bg-emerald-50/70 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800 rounded-xl p-3 space-y-1.5">
                                                     <div class="font-bold text-emerald-800 dark:text-emerald-300">👍 Zugesagt (${yesEmails.length})</div>
                                                     <div class="text-gray-700 dark:text-gray-200">
-                                                        ${yesEmails.length > 0 ? yesEmails.map(em => `<span class="inline-block bg-white dark:bg-gray-800 px-2 py-0.5 rounded border mr-1 mb-1">${getNickname(em)}</span>`).join('') : '<span class="text-gray-400 italic">Noch niemand</span>'}
+                                                        ${yesEmails.length > 0 ? yesEmails.map(em => `<span class="inline-block bg-white dark:bg-gray-800 px-2 py-0.5 rounded border border-gray-200 dark:border-gray-600 mr-1 mb-1">${getNickname(em)}</span>`).join('') : '<span class="text-gray-400 italic">Noch niemand</span>'}
                                                     </div>
                                                 </div>
 
                                                 <div class="bg-rose-50/70 dark:bg-rose-900/20 border border-rose-200 dark:border-rose-800 rounded-xl p-3 space-y-1.5">
                                                     <div class="font-bold text-rose-800 dark:text-rose-300">👎 Abgesagt (${noEmails.length})</div>
                                                     <div class="text-gray-700 dark:text-gray-200">
-                                                        ${noEmails.length > 0 ? noEmails.map(em => `<span class="inline-block bg-white dark:bg-gray-800 px-2 py-0.5 rounded border mr-1 mb-1">${getNickname(em)}</span>`).join('') : '<span class="text-gray-400 italic">Niemand</span>'}
+                                                        ${noEmails.length > 0 ? noEmails.map(em => `<span class="inline-block bg-white dark:bg-gray-800 px-2 py-0.5 rounded border border-gray-200 dark:border-gray-600 mr-1 mb-1">${getNickname(em)}</span>`).join('') : '<span class="text-gray-400 italic">Niemand</span>'}
                                                     </div>
                                                 </div>
 
                                                 <div class="bg-amber-50/70 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-xl p-3 space-y-1.5">
                                                     <div class="font-bold text-amber-800 dark:text-amber-300">⏳ Noch offen (${undecidedEmails.length})</div>
                                                     <div class="text-gray-700 dark:text-gray-200">
-                                                        ${undecidedEmails.length > 0 ? undecidedEmails.map(em => `<span class="inline-block bg-white dark:bg-gray-800 px-2 py-0.5 rounded border mr-1 mb-1">${getNickname(em)}</span>`).join('') : '<span class="text-gray-400 italic">Alle haben abgestimmt</span>'}
+                                                        ${undecidedEmails.length > 0 ? undecidedEmails.map(em => `<span class="inline-block bg-white dark:bg-gray-800 px-2 py-0.5 rounded border border-gray-200 dark:border-gray-600 mr-1 mb-1">${getNickname(em)}</span>`).join('') : '<span class="text-gray-400 italic">Alle haben abgestimmt</span>'}
                                                     </div>
                                                 </div>
                                             </div>
@@ -954,7 +1080,7 @@
                                                 </div>
 
                                                 <form onsubmit="handleAddEventComment(event, '${ev.id}')" class="flex gap-2 pt-1">
-                                                    <input type="text" id="comment-input-${ev.id}" required placeholder="Kommentar oder Begründung (nur Text) eingeben..." class="flex-1 px-3.5 py-2 border rounded-xl dark:bg-gray-700 dark:border-gray-600 text-xs focus:outline-none focus:ring-2 focus:ring-brand-500">
+                                                    <input type="text" id="comment-input-${ev.id}" required placeholder="Kommentar oder Begründung (nur Text) eingeben..." class="flex-1 px-3.5 py-2 border border-gray-200 dark:border-gray-600 rounded-xl dark:bg-gray-700 text-xs focus:outline-none focus:ring-2 focus:ring-brand-500">
                                                     <button type="submit" class="px-4 py-2 bg-brand-600 hover:bg-brand-700 text-white rounded-xl text-xs font-medium shadow">Senden</button>
                                                 </form>
                                             </div>
@@ -974,7 +1100,7 @@
                 return `
                     <div class="space-y-6 w-full">
                         ${renderAppHeader('Zugriff eingeschränkt', true)}
-                        <div class="bg-white dark:bg-gray-800 p-6 rounded-2xl border text-xs text-red-600">Nur Team-Coaches und Vertreter dürfen Termine anlegen oder bearbeiten.</div>
+                        <div class="bg-white dark:bg-gray-800 p-6 rounded-2xl border border-gray-200 dark:border-gray-700 text-xs text-red-600">Nur Team-Coaches und Vertreter dürfen Termine anlegen oder bearbeiten.</div>
                     </div>
                 `;
             }
@@ -998,24 +1124,24 @@
                 <div class="space-y-6 w-full">
                     ${renderAppHeader(headerTitle, true)}
                     <main class="w-full max-w-xl mx-auto">
-                        <div class="bg-white dark:bg-gray-800 rounded-2xl p-8 border shadow-sm">
+                        <div class="bg-white dark:bg-gray-800 rounded-2xl p-8 border border-gray-200 dark:border-gray-700 shadow-sm">
                             <form onsubmit="handleSaveTeamEvent(event)" class="space-y-4">
                                 <div>
                                     <label class="block text-xs font-semibold mb-1">Titel / Bezeichnung</label>
-                                    <input type="text" id="ev-title" required placeholder="z. B. Training oder Freundschaftsspiel" value="${(ev?.title || 'Training').replace(/"/g, '&quot;')}" class="w-full px-4 py-2 border rounded-xl dark:bg-gray-700 text-sm">
+                                    <input type="text" id="ev-title" required placeholder="z. B. Training oder Freundschaftsspiel" value="${(ev?.title || 'Training').replace(/"/g, '&quot;')}" class="w-full px-4 py-2 border border-gray-200 dark:border-gray-600 rounded-xl dark:bg-gray-700 text-sm">
                                 </div>
                                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                     <div>
                                         <label class="block text-xs font-semibold mb-1">Datum${isSeriesFromExisting ? ' (Start der neuen Serie)' : ''}</label>
-                                        <input type="date" id="ev-date" required value="${defaultDate}" class="w-full px-4 py-2 border rounded-xl dark:bg-gray-700 text-sm">
+                                        <input type="date" id="ev-date" required value="${defaultDate}" class="w-full px-4 py-2 border border-gray-200 dark:border-gray-600 rounded-xl dark:bg-gray-700 text-sm">
                                     </div>
                                     <div>
                                         <label class="block text-xs font-semibold mb-1">Uhrzeit (15-Min.-Takt)</label>
                                         <div class="grid grid-cols-2 gap-2">
-                                            <select id="ev-hour" required class="w-full px-3 py-2 border rounded-xl dark:bg-gray-700 text-sm">
+                                            <select id="ev-hour" required class="w-full px-3 py-2 border border-gray-200 dark:border-gray-600 rounded-xl dark:bg-gray-700 text-sm">
                                                 ${hourOptions.map(h => `<option value="${h}" ${parts.hour === h ? 'selected' : ''}>${h} Uhr</option>`).join('')}
                                             </select>
-                                            <select id="ev-minute" required class="w-full px-3 py-2 border rounded-xl dark:bg-gray-700 text-sm">
+                                            <select id="ev-minute" required class="w-full px-3 py-2 border border-gray-200 dark:border-gray-600 rounded-xl dark:bg-gray-700 text-sm">
                                                 ${minuteOptions.map(m => `<option value="${m}" ${parts.minute === m ? 'selected' : ''}>${m} Min.</option>`).join('')}
                                             </select>
                                         </div>
@@ -1024,7 +1150,7 @@
                                 ${(!isEdit || isSeriesFromExisting) ? `
                                     <div>
                                         <label class="block text-xs font-semibold mb-1">Wöchentliche Wiederholung</label>
-                                        <select id="ev-repeat-weeks" class="w-full px-4 py-2 border rounded-xl dark:bg-gray-700 text-sm">
+                                        <select id="ev-repeat-weeks" class="w-full px-4 py-2 border border-gray-200 dark:border-gray-600 rounded-xl dark:bg-gray-700 text-sm">
                                             ${!isSeriesFromExisting ? `<option value="1" selected>Einzeltermin (keine Wiederholung)</option>` : ''}
                                             ${Array.from({ length: 9 }, (_, i) => i + 2).map(w => `
                                                 <option value="${w}" ${isSeriesFromExisting && w === 4 ? 'selected' : ''}>Serie über ${w} Wochen (wöchentlich)</option>
@@ -1035,14 +1161,14 @@
                                 ` : ''}
                                 <div>
                                     <label class="block text-xs font-semibold mb-1">Ort / Halle (optional)</label>
-                                    <input type="text" id="ev-location" value="${(ev?.location || '').replace(/"/g, '&quot;')}" class="w-full px-4 py-2 border rounded-xl dark:bg-gray-700 text-sm">
+                                    <input type="text" id="ev-location" value="${(ev?.location || '').replace(/"/g, '&quot;')}" class="w-full px-4 py-2 border border-gray-200 dark:border-gray-600 rounded-xl dark:bg-gray-700 text-sm">
                                 </div>
                                 <div>
                                     <label class="block text-xs font-semibold mb-1">Hinweise (optional)</label>
-                                    <textarea id="ev-notes" rows="2" class="w-full px-4 py-2 border rounded-xl dark:bg-gray-700 text-sm">${ev?.notes || ''}</textarea>
+                                    <textarea id="ev-notes" rows="2" class="w-full px-4 py-2 border border-gray-200 dark:border-gray-600 rounded-xl dark:bg-gray-700 text-sm">${ev?.notes || ''}</textarea>
                                 </div>
-                                <p class="text-[11px] text-gray-500">Hinweis: Teammitglieder erhalten eine generische E-Mail ohne Termin-Details mit Link in die Team-Terminübersicht.</p>
-                                <button type="submit" class="w-full py-3 bg-brand-600 text-white rounded-xl shadow font-medium text-sm">
+                                <p class="text-[11px] text-gray-500">Hinweis: Teammitglieder erhalten eine generische E-Mail- und Push-Benachrichtigung ohne Termin-Details mit Link in die Team-Terminübersicht.</p>
+                                <button type="submit" class="w-full py-3 bg-brand-600 hover:bg-brand-700 text-white rounded-xl shadow font-medium text-sm transition">
                                     ${isSeriesFromExisting ? 'Terminserie erstellen' : 'Termin speichern'}
                                 </button>
                             </form>
@@ -1053,7 +1179,7 @@
         }
 
         // =====================================================================
-        // PROZESSSCHRITT 7: AUTH, TURNIERE, PROFIL & VEREINS-/TEAM-FORMULARE
+        // PROZESSSCHRITT 8: AUTH, TURNIERE, PROFIL & VEREINS-/TEAM-FORMULARE
         // =====================================================================
         function renderAuthScreen() {
             return `
@@ -1067,8 +1193,8 @@
 
                         <div class="space-y-3 pt-2">
                             <label class="block text-xs font-semibold text-gray-600 dark:text-gray-400">Mit E-Mail anmelden oder registrieren</label>
-                            <input type="email" id="emailInput" placeholder="E-Mail-Adresse" class="w-full px-4 py-2 border rounded-xl dark:bg-gray-700 dark:border-gray-600 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500" />
-                            <input type="password" id="passwordInput" placeholder="Passwort" class="w-full px-4 py-2 border rounded-xl dark:bg-gray-700 dark:border-gray-600 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500" />
+                            <input type="email" id="emailInput" placeholder="E-Mail-Adresse" class="w-full px-4 py-2 border border-gray-200 dark:border-gray-600 rounded-xl dark:bg-gray-700 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500">
+                            <input type="password" id="passwordInput" placeholder="Passwort" class="w-full px-4 py-2 border border-gray-200 dark:border-gray-600 rounded-xl dark:bg-gray-700 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500">
 
                             <div class="flex gap-2 pt-1">
                                 <button onclick="handleLoginClick()" class="flex-1 bg-brand-600 hover:bg-brand-700 text-white py-2 rounded-xl text-sm font-medium transition shadow-sm">Einloggen</button>
@@ -1107,7 +1233,7 @@
                         <div class="flex justify-between items-center">
                             <h2 class="text-xl font-bold">Turnierübersicht</h2>
                             ${allowCreate
-                                ? `<button onclick="goToCreateTournament()" class="px-4 py-2 bg-brand-600 text-white font-medium rounded-xl shadow text-sm">+ Turnier erstellen</button>`
+                                ? `<button onclick="goToCreateTournament()" class="px-4 py-2 bg-brand-600 hover:bg-brand-700 text-white font-medium rounded-xl shadow text-sm transition">+ Turnier erstellen</button>`
                                 : `<span class="text-xs text-gray-500 bg-gray-100 dark:bg-gray-800 px-3 py-1.5 rounded-xl">Nur für ClubManager oder TeamCoach freigeschaltet</span>`
                             }
                         </div>
@@ -1120,7 +1246,7 @@
                                         <div class="space-y-1">
                                             <h3 class="font-bold text-lg">${t.name} <span class="text-xs font-normal px-2 py-0.5 rounded ${t.is_published ? 'bg-emerald-100 text-emerald-800' : 'bg-gray-100 text-gray-600'}">${t.is_published ? 'Publiziert' : 'Entwurf'}</span></h3>
                                             <p class="text-xs text-gray-500">Sportart: ${t.sport_type || 'Indiaca'} | 📍 ${t.address || 'Keine Adresse'}</p>
-                                            <p class="text-xs text-amber-600 font-medium">Anmeldeschluss: ${t.registration_deadline ? new Date(t.registration_deadline).toLocaleDateString('de-DE') : 'Kein Datum hinterlegt'}</p>
+                                            <p class="text-xs text-amber-600 dark:text-amber-400 font-medium">Anmeldeschluss: ${t.registration_deadline ? new Date(t.registration_deadline).toLocaleDateString('de-DE') : 'Kein Datum hinterlegt'}</p>
                                         </div>
                                         ${isAdmin ? `<span>&rarr;</span>` : ''}
                                     </div>
@@ -1137,7 +1263,7 @@
                 return `
                     <div class="space-y-6 w-full">
                         ${renderAppHeader('Zugriff eingeschränkt', true)}
-                        <div class="bg-white dark:bg-gray-800 rounded-2xl p-8 border text-center space-y-3">
+                        <div class="bg-white dark:bg-gray-800 rounded-2xl p-8 border border-gray-200 dark:border-gray-700 text-center space-y-3">
                             <p class="font-bold text-sm text-red-600">Keine Berechtigung zum Anlegen oder Bearbeiten von Turnieren</p>
                             <p class="text-xs text-gray-500">Turniere können nur von Nutzern mit der Rolle ClubManager oder TeamCoach erstellt werden.</p>
                         </div>
@@ -1153,16 +1279,16 @@
                 <div class="space-y-6 w-full">
                     ${renderAppHeader(isEdit ? 'Turnier bearbeiten' : 'Neues Turnier', true)}
                     <main class="w-full max-w-2xl mx-auto">
-                        <div class="bg-white dark:bg-gray-800 rounded-2xl p-8 border shadow-sm">
+                        <div class="bg-white dark:bg-gray-800 rounded-2xl p-8 border border-gray-200 dark:border-gray-700 shadow-sm">
                             <form onsubmit="handleSaveTournament(event, '${isEdit ? tournament.id : ''}')" class="space-y-4">
                                 <div>
                                     <label class="block text-xs font-semibold mb-1">Name des Turniers</label>
-                                    <input type="text" id="t-name" required value="${isEdit ? tournament.name : ''}" class="w-full px-4 py-2 border rounded-xl dark:bg-gray-700 text-sm">
+                                    <input type="text" id="t-name" required value="${isEdit ? tournament.name : ''}" class="w-full px-4 py-2 border border-gray-200 dark:border-gray-600 rounded-xl dark:bg-gray-700 text-sm">
                                 </div>
                                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                     <div>
                                         <label class="block text-xs font-semibold mb-1">Sportart</label>
-                                        <select id="t-sport" class="w-full px-4 py-2 border rounded-xl dark:bg-gray-700 text-sm">
+                                        <select id="t-sport" class="w-full px-4 py-2 border border-gray-200 dark:border-gray-600 rounded-xl dark:bg-gray-700 text-sm">
                                             <option value="Indiaca" ${currentSport === 'Indiaca' ? 'selected' : ''}>Indiaca</option>
                                             <option value="Volleyball" ${currentSport === 'Volleyball' ? 'selected' : ''}>Volleyball</option>
                                             <option value="Beachvolleyball" ${currentSport === 'Beachvolleyball' ? 'selected' : ''}>Beachvolleyball</option>
@@ -1171,22 +1297,22 @@
                                     </div>
                                     <div>
                                         <label class="block text-xs font-semibold mb-1">Anmeldeschluss (Datum)</label>
-                                        <input type="date" id="t-deadline" required value="${deadlineVal}" class="w-full px-4 py-2 border rounded-xl dark:bg-gray-700 text-sm">
+                                        <input type="date" id="t-deadline" required value="${deadlineVal}" class="w-full px-4 py-2 border border-gray-200 dark:border-gray-600 rounded-xl dark:bg-gray-700 text-sm">
                                     </div>
                                 </div>
                                 <div>
                                     <label class="block text-xs font-semibold mb-1">Adresse / Halle</label>
-                                    <input type="text" id="t-address" value="${isEdit ? (tournament.address || '') : ''}" class="w-full px-4 py-2 border rounded-xl dark:bg-gray-700 text-sm">
+                                    <input type="text" id="t-address" value="${isEdit ? (tournament.address || '') : ''}" class="w-full px-4 py-2 border border-gray-200 dark:border-gray-600 rounded-xl dark:bg-gray-700 text-sm">
                                 </div>
                                 <div>
                                     <label class="block text-xs font-semibold mb-1">Details / Beschreibung</label>
-                                    <textarea id="t-details" rows="3" class="w-full px-4 py-2 border rounded-xl dark:bg-gray-700 text-sm">${isEdit ? (tournament.details || '') : ''}</textarea>
+                                    <textarea id="t-details" rows="3" class="w-full px-4 py-2 border border-gray-200 dark:border-gray-600 rounded-xl dark:bg-gray-700 text-sm">${isEdit ? (tournament.details || '') : ''}</textarea>
                                 </div>
                                 <div class="flex items-center gap-3 pt-2">
                                     <input type="checkbox" id="t-published" ${isEdit && tournament.is_published ? 'checked' : ''} class="w-4 h-4 text-brand-600 rounded">
                                     <label for="t-published" class="text-xs font-semibold">Turnier veröffentlichen (für alle sichtbar)</label>
                                 </div>
-                                <button type="submit" class="w-full py-3 bg-brand-600 text-white rounded-xl shadow font-medium text-sm">Speichern</button>
+                                <button type="submit" class="w-full py-3 bg-brand-600 hover:bg-brand-700 text-white rounded-xl shadow font-medium text-sm transition">Speichern</button>
                             </form>
                         </div>
                     </main>
@@ -1195,30 +1321,56 @@
         }
 
         function renderProfileScreen() {
+            const pushInfo = getPushSupportInfo();
+            let pushStatusText = 'Noch nicht aktiviert.';
+            if (!pushInfo.isSupported) {
+                pushStatusText = 'Dieser Browser unterstützt keine Web-Push-Benachrichtigungen.';
+            } else if (pushInfo.isIOS && !pushInfo.isStandalone) {
+                pushStatusText = 'Auf dem iPhone zuerst über „Teilen → Zum Home-Bildschirm“ öffnen.';
+            } else if (pushInfo.permission === 'granted') {
+                pushStatusText = 'Browser-Berechtigung erteilt (bei Bedarf erneut tippen, um das Gerät zu synchronisieren).';
+            } else if (pushInfo.permission === 'denied') {
+                pushStatusText = 'In den Browser-/System-Einstellungen blockiert.';
+            }
+
             return `
                 <div class="space-y-6 w-full">
                     ${renderAppHeader('Profil bearbeiten', true)}
                     <main class="w-full max-w-md mx-auto">
-                        <div class="bg-white dark:bg-gray-800 rounded-2xl p-8 border shadow-sm space-y-6">
+                        <div class="bg-white dark:bg-gray-800 rounded-2xl p-8 border border-gray-200 dark:border-gray-700 shadow-sm space-y-6">
                             <div class="bg-gray-50 dark:bg-gray-700/50 px-4 py-3 rounded-xl border border-gray-200 dark:border-gray-600">
                                 <span class="block text-xs text-gray-500 dark:text-gray-400">Angemeldete E-Mail-Adresse</span>
                                 <span class="font-medium text-sm text-gray-800 dark:text-gray-100 select-all">${state.currentUser.email}</span>
                             </div>
                             <div>
                                 <label class="block text-xs font-semibold mb-1">Dein Nickname</label>
-                                <input type="text" id="profile-nickname" required value="${state.currentUser.nickname || ''}" class="w-full px-4 py-2 border rounded-xl dark:bg-gray-700 text-sm">
+                                <input type="text" id="profile-nickname" required value="${state.currentUser.nickname || ''}" class="w-full px-4 py-2 border border-gray-200 dark:border-gray-600 rounded-xl dark:bg-gray-700 text-sm">
                             </div>
                             <div>
                                 <label class="block text-xs font-semibold mb-2">Avatar wählen</label>
                                 <div class="grid grid-cols-3 gap-3">
                                     ${AVATARS.map((svg, idx) => `
-                                        <div onclick="selectAvatar(${idx})" id="avatar-${idx}" class="avatar-opt cursor-pointer p-3 rounded-xl border-2 ${state.currentUser.selectedAvatarIndex === idx ? 'border-brand-600 bg-brand-50' : 'border-gray-200'} flex items-center justify-center h-16">
+                                        <div onclick="selectAvatar(${idx})" id="avatar-${idx}" class="avatar-opt cursor-pointer p-3 rounded-xl border-2 ${state.currentUser.selectedAvatarIndex === idx ? 'border-brand-600 bg-brand-50 dark:bg-brand-900/30' : 'border-gray-200 dark:border-gray-600'} flex items-center justify-center h-16">
                                             ${svg}
                                         </div>
                                     `).join('')}
                                 </div>
                             </div>
-                            <button onclick="saveProfile()" class="w-full py-3 bg-brand-600 text-white rounded-xl font-medium text-sm">Speichern</button>
+                            <button onclick="saveProfile()" class="w-full py-3 bg-brand-600 hover:bg-brand-700 text-white rounded-xl font-medium text-sm transition">Speichern</button>
+
+                            <div class="pt-4 border-t border-gray-200 dark:border-gray-700 space-y-2">
+                                <label class="block text-xs font-semibold">Smartphone-Benachrichtigungen (Push)</label>
+                                <p class="text-[11px] text-gray-500 dark:text-gray-400">
+                                    Erhalte Hinweise bei neuen Beitrittsanfragen oder Terminen direkt in der Mitteilungszentrale.
+                                    Auf dem iPhone zuerst über „Teilen → Zum Home-Bildschirm“ öffnen.
+                                </p>
+                                <p class="text-[11px] font-medium ${pushInfo.permission === 'granted' ? 'text-emerald-600 dark:text-emerald-400' : pushInfo.permission === 'denied' ? 'text-rose-600 dark:text-rose-400' : 'text-gray-500 dark:text-gray-400'}">
+                                    Status: ${pushStatusText}
+                                </p>
+                                <button type="button" onclick="enablePushNotifications()" class="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-medium text-xs shadow transition">
+                                    🔔 Benachrichtigungen auf diesem Gerät aktivieren
+                                </button>
+                            </div>
                         </div>
                     </main>
                 </div>
@@ -1233,32 +1385,32 @@
                 <div class="space-y-6 w-full">
                     ${renderAppHeader(isEdit ? 'Verein bearbeiten' : 'Neuen Verein anlegen', true)}
                     <main class="w-full max-w-xl mx-auto">
-                        <div class="bg-white dark:bg-gray-800 rounded-2xl p-8 border shadow-sm">
+                        <div class="bg-white dark:bg-gray-800 rounded-2xl p-8 border border-gray-200 dark:border-gray-700 shadow-sm">
                             <form onsubmit="saveClubForm(event)" class="space-y-4">
                                 <div>
                                     <label class="block text-xs font-semibold mb-1">Name des Vereins</label>
-                                    <input type="text" id="club-name" required value="${club.name || ''}" class="w-full px-4 py-2 border rounded-xl dark:bg-gray-700 text-sm">
+                                    <input type="text" id="club-name" required value="${club.name || ''}" class="w-full px-4 py-2 border border-gray-200 dark:border-gray-600 rounded-xl dark:bg-gray-700 text-sm">
                                 </div>
                                 <div class="grid grid-cols-2 gap-4">
                                     <div>
                                         <label class="block text-xs font-semibold mb-1">Postleitzahl</label>
-                                        <input type="text" id="club-zip" value="${club.zip_code || ''}" class="w-full px-4 py-2 border rounded-xl dark:bg-gray-700 text-sm">
+                                        <input type="text" id="club-zip" value="${club.zip_code || ''}" class="w-full px-4 py-2 border border-gray-200 dark:border-gray-600 rounded-xl dark:bg-gray-700 text-sm">
                                     </div>
                                     <div>
                                         <label class="block text-xs font-semibold mb-1">Ort</label>
-                                        <input type="text" id="club-city" value="${club.city || ''}" class="w-full px-4 py-2 border rounded-xl dark:bg-gray-700 text-sm">
+                                        <input type="text" id="club-city" value="${club.city || ''}" class="w-full px-4 py-2 border border-gray-200 dark:border-gray-600 rounded-xl dark:bg-gray-700 text-sm">
                                     </div>
                                 </div>
                                 <div>
                                     <label class="block text-xs font-semibold mb-1">Link zur Vereins-Homepage</label>
-                                    <input type="url" id="club-website" placeholder="https://www.mein-verein.de" value="${club.website_url || ''}" class="w-full px-4 py-2 border rounded-xl dark:bg-gray-700 text-sm">
+                                    <input type="url" id="club-website" placeholder="https://www.mein-verein.de" value="${club.website_url || ''}" class="w-full px-4 py-2 border border-gray-200 dark:border-gray-600 rounded-xl dark:bg-gray-700 text-sm">
                                 </div>
                                 <div>
                                     <label class="block text-xs font-semibold mb-1">Vereinslogo (Bilddatei hochladen oder URL eingeben)</label>
                                     <input type="file" id="club-logo-file" accept="image/*" class="w-full text-xs text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-brand-50 file:text-brand-700 hover:file:bg-brand-100">
-                                    <input type="text" id="club-logo-url" placeholder="Oder Bild-URL direkt eingeben" value="${club.logo_url || ''}" class="w-full mt-2 px-4 py-2 border rounded-xl dark:bg-gray-700 text-xs">
+                                    <input type="text" id="club-logo-url" placeholder="Oder Bild-URL direkt eingeben" value="${club.logo_url || ''}" class="w-full mt-2 px-4 py-2 border border-gray-200 dark:border-gray-600 rounded-xl dark:bg-gray-700 text-xs">
                                 </div>
-                                <button type="submit" class="w-full py-3 bg-brand-600 text-white rounded-xl shadow font-medium text-sm">Verein speichern</button>
+                                <button type="submit" class="w-full py-3 bg-brand-600 hover:bg-brand-700 text-white rounded-xl shadow font-medium text-sm transition">Verein speichern</button>
                             </form>
                         </div>
                     </main>
@@ -1271,7 +1423,7 @@
             const clubSports = clubId ? getClubSports(clubId) : [];
             const availableSports = clubSports.length > 0 ? clubSports : state.sports;
 
-            // Falls beim Bearbeiten eine Sportart hinterlegt ist, die nicht mehr in club_sports steht, trotzdem erhalten
+            // Falls beim Bearbeiten eine Sportart hinterlegt ist, die nicht mehr in `club_sports` steht, trotzdem erhalten
             let finalSports = [...availableSports];
             if (selectedSportId && !finalSports.some(s => s.id === selectedSportId)) {
                 const legacySport = state.sports.find(s => s.id === selectedSportId);
@@ -1310,19 +1462,19 @@
                 <div class="space-y-6 w-full">
                     ${renderAppHeader(isEdit ? 'Team bearbeiten' : 'Neues Team anlegen', true)}
                     <main class="w-full max-w-xl mx-auto">
-                        <div class="bg-white dark:bg-gray-800 rounded-2xl p-8 border shadow-sm">
+                        <div class="bg-white dark:bg-gray-800 rounded-2xl p-8 border border-gray-200 dark:border-gray-700 shadow-sm">
                             <form onsubmit="saveTeamForm(event)" class="space-y-4">
                                 <div>
                                     <label class="block text-xs font-semibold mb-1">Name des Teams</label>
-                                    <input type="text" id="team-name" required value="${team.name || ''}" class="w-full px-4 py-2 border rounded-xl dark:bg-gray-700 text-sm">
+                                    <input type="text" id="team-name" required value="${team.name || ''}" class="w-full px-4 py-2 border border-gray-200 dark:border-gray-600 rounded-xl dark:bg-gray-700 text-sm">
                                 </div>
                                 <div>
-                                    <label class="block text-xs font-semibold mb-1">Beschreibung (z.B. Herren Ü50)</label>
-                                    <input type="text" id="team-desc" value="${team.description || ''}" class="w-full px-4 py-2 border rounded-xl dark:bg-gray-700 text-sm">
+                                    <label class="block text-xs font-semibold mb-1">Beschreibung (z. B. Herren Ü50)</label>
+                                    <input type="text" id="team-desc" value="${team.description || ''}" class="w-full px-4 py-2 border border-gray-200 dark:border-gray-600 rounded-xl dark:bg-gray-700 text-sm">
                                 </div>
                                 <div>
                                     <label class="block text-xs font-semibold mb-1">Zugeordneter Verein (nur deine Vereine)</label>
-                                    <select id="team-club-id" required onchange="handleTeamClubSelectionChange(this.value)" class="w-full px-4 py-2 border rounded-xl dark:bg-gray-700 text-sm">
+                                    <select id="team-club-id" required onchange="handleTeamClubSelectionChange(this.value)" class="w-full px-4 py-2 border border-gray-200 dark:border-gray-600 rounded-xl dark:bg-gray-700 text-sm">
                                         <option value="">Bitte Verein wählen...</option>
                                         ${selectableClubs.map(c => `
                                             <option value="${c.id}" ${initialClubId === c.id ? 'selected' : ''}>${c.name}</option>
@@ -1331,12 +1483,12 @@
                                 </div>
                                 <div>
                                     <label class="block text-xs font-semibold mb-1">Sportart des Teams</label>
-                                    <select id="team-sport-id" required class="w-full px-4 py-2 border rounded-xl dark:bg-gray-700 text-sm">
+                                    <select id="team-sport-id" required class="w-full px-4 py-2 border border-gray-200 dark:border-gray-600 rounded-xl dark:bg-gray-700 text-sm">
                                         ${buildTeamSportOptionsHtml(initialClubId, team.sport_id || '')}
                                     </select>
                                     <p class="text-[11px] text-gray-500 mt-1">Zeigt die zugeordneten Sportarten des gewählten Vereins (oder alle Sportarten, falls noch keine hinterlegt sind).</p>
                                 </div>
-                                <button type="submit" class="w-full py-3 bg-brand-600 text-white rounded-xl shadow font-medium text-sm">Team speichern</button>
+                                <button type="submit" class="w-full py-3 bg-brand-600 hover:bg-brand-700 text-white rounded-xl shadow font-medium text-sm transition">Team speichern</button>
                             </form>
                         </div>
                     </main>
@@ -1364,7 +1516,7 @@
                         <section class="space-y-4">
                             <div class="flex justify-between items-center">
                                 <h2 class="text-xl font-bold">Deine Vereine</h2>
-                                <button onclick="openClubForm(null)" class="px-3 py-1.5 bg-brand-600 text-white text-xs font-medium rounded-xl shadow">+ Verein anlegen</button>
+                                <button onclick="openClubForm(null)" class="px-3 py-1.5 bg-brand-600 hover:bg-brand-700 text-white text-xs font-medium rounded-xl shadow transition">+ Verein anlegen</button>
                             </div>
                             <div class="grid gap-3">
                                 ${myClubs.length === 0 ? '<p class="text-xs text-gray-500">Du bist noch in keinem Verein als Manager oder Mitglied.</p>' : ''}
@@ -1372,18 +1524,18 @@
                                     const isManager = c.managers && c.managers.some(m => m.toLowerCase() === myEmailLower);
                                     const pendingMembers = c.pending_members || [];
                                     return `
-                                        <div class="bg-white dark:bg-gray-800 p-4 rounded-xl border dark:border-gray-700 space-y-3">
+                                        <div class="bg-white dark:bg-gray-800 p-4 rounded-xl border border-gray-200 dark:border-gray-700 space-y-3">
                                             <div class="flex flex-wrap items-center justify-between gap-4">
                                                 <div class="flex items-center gap-3">
                                                     ${c.logo_url
-                                                        ? `<img src="${c.logo_url}" class="w-12 h-12 object-cover rounded-xl border">`
+                                                        ? `<img src="${c.logo_url}" class="w-12 h-12 object-cover rounded-xl border border-gray-200 dark:border-gray-600">`
                                                         : `<div class="w-12 h-12 rounded-xl bg-gray-100 dark:bg-gray-700 flex items-center justify-center text-xs font-bold text-gray-400">LOGO</div>`
                                                     }
                                                     <div>
                                                         <h3 class="font-bold text-sm">${c.name} <span class="text-xs font-normal px-2 py-0.5 rounded ${c.is_published ? 'bg-emerald-100 text-emerald-800' : 'bg-gray-100 text-gray-600'}">${c.is_published ? 'Publiziert' : 'Entwurf'}</span></h3>
                                                         <p class="text-xs text-gray-500">📍 ${c.zip_code || ''} ${c.city || ''}</p>
-                                                        ${c.website_url ? `<p class="text-xs"><a href="${c.website_url}" target="_blank" rel="noopener noreferrer" class="text-brand-600 hover:underline">${c.website_url}</a></p>` : ''}
-                                                        <p class="text-[11px] text-brand-600 mt-0.5">Manager: ${(c.managers || []).map(m => getNickname(m)).join(', ')}</p>
+                                                        ${c.website_url ? `<p class="text-xs"><a href="${c.website_url}" target="_blank" rel="noopener noreferrer" class="text-brand-600 dark:text-brand-400 hover:underline">${c.website_url}</a></p>` : ''}
+                                                        <p class="text-[11px] text-brand-600 dark:text-brand-400 mt-0.5">Manager: ${(c.managers || []).map(m => getNickname(m)).join(', ')}</p>
                                                         <p class="text-[11px] text-gray-500">Mitglieder: ${(c.members || []).map(m => getNickname(m)).join(', ') || 'Keine'}</p>
                                                         ${renderClubSportsBadges(c.id)}
                                                     </div>
@@ -1392,8 +1544,8 @@
                                                     ${isManager ? `
                                                         <button onclick="toggleClubPublish('${c.id}', ${!c.is_published})" class="text-xs px-2.5 py-1.5 bg-gray-100 dark:bg-gray-700 rounded-lg">${c.is_published ? 'Verstecken' : 'Publizieren'}</button>
                                                         <button onclick="openClubForm('${c.id}')" class="text-xs px-2.5 py-1.5 bg-gray-100 dark:bg-gray-700 rounded-lg">Bearbeiten</button>
-                                                        <button onclick="handleDeleteClub('${c.id}')" class="text-xs px-2.5 py-1.5 bg-red-50 text-red-600 rounded-lg">Löschen</button>
-                                                        <button onclick="handleAddManagerPrompt('${c.id}')" class="text-xs px-2.5 py-1.5 bg-brand-50 text-brand-600 rounded-lg">+ Manager</button>
+                                                        <button onclick="handleDeleteClub('${c.id}')" class="text-xs px-2.5 py-1.5 bg-red-50 text-red-600 dark:bg-red-900/30 dark:text-red-300 rounded-lg">Löschen</button>
+                                                        <button onclick="handleAddManagerPrompt('${c.id}')" class="text-xs px-2.5 py-1.5 bg-brand-50 text-brand-600 dark:bg-brand-900/30 dark:text-brand-300 rounded-lg">+ Manager</button>
                                                     ` : ''}
                                                 </div>
                                             </div>
@@ -1403,7 +1555,7 @@
                                                     <p class="text-xs font-bold text-amber-800 dark:text-amber-300">Offene Beitrittsanfragen (${pendingMembers.length}):</p>
                                                     <div class="flex flex-wrap gap-2">
                                                         ${pendingMembers.map(email => `
-                                                            <div class="flex items-center gap-2 bg-white dark:bg-gray-800 px-3 py-1 rounded-lg border text-xs">
+                                                            <div class="flex items-center gap-2 bg-white dark:bg-gray-800 px-3 py-1 rounded-lg border border-gray-200 dark:border-gray-600 text-xs">
                                                                 <span>${getNickname(email)}</span>
                                                                 <button onclick="acceptClubMember('${c.id}', '${email}')" class="bg-emerald-600 text-white px-2 py-0.5 rounded">Annehmen</button>
                                                             </div>
@@ -1420,7 +1572,7 @@
                         <section class="space-y-4">
                             <div class="flex justify-between items-center">
                                 <h2 class="text-xl font-bold">Deine Teams</h2>
-                                <button onclick="openTeamForm(null)" class="px-3 py-1.5 bg-brand-600 text-white text-xs font-medium rounded-xl shadow">+ Team anlegen</button>
+                                <button onclick="openTeamForm(null)" class="px-3 py-1.5 bg-brand-600 hover:bg-brand-700 text-white text-xs font-medium rounded-xl shadow transition">+ Team anlegen</button>
                             </div>
                             <div class="grid gap-3">
                                 ${myTeams.length === 0 ? '<p class="text-xs text-gray-500">Du bist noch keinem Team als Coach, Vertreter oder Mitglied zugeteilt.</p>' : ''}
@@ -1430,7 +1582,7 @@
                                     const pendingTeamMembers = t.pending_members || [];
                                     const deputies = t.deputy_coaches || [];
                                     return `
-                                        <div class="bg-white dark:bg-gray-800 p-4 rounded-xl border dark:border-gray-700 space-y-3">
+                                        <div class="bg-white dark:bg-gray-800 p-4 rounded-xl border border-gray-200 dark:border-gray-700 space-y-3">
                                             <div class="flex flex-wrap justify-between items-center gap-3">
                                                 <div>
                                                     <h3 class="font-bold text-sm flex items-center gap-2 flex-wrap">
@@ -1438,17 +1590,17 @@
                                                         ${renderTeamSportBadge(t)}
                                                         <span class="text-xs font-normal text-gray-500">(${t.description || 'Keine Beschreibung'})</span>
                                                     </h3>
-                                                    <p class="text-xs text-brand-600 font-medium">Verein: ${assignedClub ? assignedClub.name : 'Kein Verein zugeordnet'}</p>
-                                                    <p class="text-[11px] text-emerald-600">Coach: ${(t.coaches || []).map(c => getNickname(c)).join(', ')}</p>
-                                                    <p class="text-[11px] text-indigo-600">Vertreter: ${deputies.length > 0 ? deputies.map(d => getNickname(d)).join(', ') : 'Keine'}</p>
+                                                    <p class="text-xs text-brand-600 dark:text-brand-400 font-medium">Verein: ${assignedClub ? assignedClub.name : 'Kein Verein zugeordnet'}</p>
+                                                    <p class="text-[11px] text-emerald-600 dark:text-emerald-400">Coach: ${(t.coaches || []).map(c => getNickname(c)).join(', ')}</p>
+                                                    <p class="text-[11px] text-indigo-600 dark:text-indigo-400">Vertreter: ${deputies.length > 0 ? deputies.map(d => getNickname(d)).join(', ') : 'Keine'}</p>
                                                     <p class="text-[11px] text-gray-500">Mitglieder: ${(t.members || []).map(m => getNickname(m)).join(', ') || 'Keine'}</p>
                                                 </div>
                                                 <div class="flex flex-wrap items-center gap-1.5">
-                                                    <button onclick="openTeamEvents('${t.id}')" class="text-xs px-3 py-1.5 bg-emerald-600 text-white rounded-lg font-medium shadow">Trainings & Termine</button>
+                                                    <button onclick="openTeamEvents('${t.id}')" class="text-xs px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-medium shadow transition">Trainings & Termine</button>
                                                     ${isCoach ? `
-                                                        <button onclick="handleAddDeputyPrompt('${t.id}')" class="text-xs px-2.5 py-1.5 bg-indigo-50 text-indigo-700 rounded-lg font-medium">+ Vertreter</button>
+                                                        <button onclick="handleAddDeputyPrompt('${t.id}')" class="text-xs px-2.5 py-1.5 bg-indigo-50 text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-300 rounded-lg font-medium">+ Vertreter</button>
                                                         <button onclick="openTeamForm('${t.id}')" class="text-xs px-2.5 py-1.5 bg-gray-100 dark:bg-gray-700 rounded-lg">Bearbeiten</button>
-                                                        <button onclick="handleDeleteTeam('${t.id}')" class="text-xs px-2.5 py-1.5 bg-red-50 text-red-600 rounded-lg">Löschen</button>
+                                                        <button onclick="handleDeleteTeam('${t.id}')" class="text-xs px-2.5 py-1.5 bg-red-50 text-red-600 dark:bg-red-900/30 dark:text-red-300 rounded-lg">Löschen</button>
                                                     ` : ''}
                                                 </div>
                                             </div>
@@ -1457,7 +1609,7 @@
                                                     <p class="text-xs font-bold text-amber-800 dark:text-amber-300">Offene Team-Anfragen (${pendingTeamMembers.length}):</p>
                                                     <div class="flex flex-wrap gap-2">
                                                         ${pendingTeamMembers.map(email => `
-                                                            <div class="flex items-center gap-2 bg-white dark:bg-gray-800 px-3 py-1 rounded-lg border text-xs">
+                                                            <div class="flex items-center gap-2 bg-white dark:bg-gray-800 px-3 py-1 rounded-lg border border-gray-200 dark:border-gray-600 text-xs">
                                                                 <span>${getNickname(email)}</span>
                                                                 <button onclick="acceptTeamMember('${t.id}', '${email}')" class="bg-emerald-600 text-white px-2 py-0.5 rounded">Annehmen</button>
                                                             </div>
@@ -1476,7 +1628,7 @@
         }
 
         // =====================================================================
-        // PROZESSSCHRITT 8: CONTROLLER-AKTIONEN, AUTH, RSVP, KOMMENTARE & MAIL
+        // PROZESSSCHRITT 9: CONTROLLER-AKTIONEN, AUTH, RSVP, KOMMENTARE & MAIL/PUSH
         // =====================================================================
         async function loginWithGoogle() {
             await supabaseClient.auth.signInWithOAuth({
@@ -1488,30 +1640,31 @@
         function handleLoginClick() {
             const email = document.getElementById('emailInput').value;
             const password = document.getElementById('passwordInput').value;
-            if (!email || !password) return alert("Bitte E-Mail und Passwort eingeben.");
+            if (!email || !password) return alert('Bitte E-Mail und Passwort eingeben.');
             loginWithEmail(email, password);
         }
 
         function handleRegisterClick() {
             const email = document.getElementById('emailInput').value;
             const password = document.getElementById('passwordInput').value;
-            if (!email || !password) return alert("Bitte E-Mail und Passwort eingeben.");
+            if (!email || !password) return alert('Bitte E-Mail und Passwort eingeben.');
             registerWithEmail(email, password);
         }
 
         async function registerWithEmail(email, password) {
             const { data, error } = await supabaseClient.auth.signUp({
-                email, password,
+                email,
+                password,
                 options: { emailRedirectTo: window.location.origin + window.location.pathname }
             });
-            if (error) return alert("Registrierung fehlgeschlagen: " + error.message);
-            alert("Registrierung erfolgreich! Bitte logge dich ein.");
+            if (error) return alert('Registrierung fehlgeschlagen: ' + error.message);
+            alert('Registrierung erfolgreich! Bitte logge dich ein.');
             return data;
         }
 
         async function loginWithEmail(email, password) {
             const { error } = await supabaseClient.auth.signInWithPassword({ email, password });
-            if (error) return alert("Login fehlgeschlagen: " + error.message);
+            if (error) return alert('Login fehlgeschlagen: ' + error.message);
             await initApp();
         }
 
@@ -1526,7 +1679,7 @@
         function goToMain() { state.currentScreen = 'main'; render(); }
         function goToTournaments() { state.currentScreen = 'tournaments'; render(); }
         function goToCreateTournament() {
-            if (!canCreateTournament()) return alert("Nur ClubManager oder TeamCoach dürfen Turniere anlegen.");
+            if (!canCreateTournament()) return alert('Nur ClubManager oder TeamCoach dürfen Turniere anlegen.');
             state.currentScreen = 'create-tournament';
             render();
         }
@@ -1549,14 +1702,21 @@
         }
 
         function selectAvatar(idx) {
-            document.querySelectorAll('.avatar-opt').forEach(el => el.classList.remove('border-brand-600', 'bg-brand-50'));
-            document.getElementById(`avatar-${idx}`).classList.add('border-brand-600', 'bg-brand-50');
+            document.querySelectorAll('.avatar-opt').forEach(el => {
+                el.classList.remove('border-brand-600', 'bg-brand-50', 'dark:bg-brand-900/30');
+                el.classList.add('border-gray-200', 'dark:border-gray-600');
+            });
+            const selected = document.getElementById(`avatar-${idx}`);
+            if (selected) {
+                selected.classList.remove('border-gray-200', 'dark:border-gray-600');
+                selected.classList.add('border-brand-600', 'bg-brand-50', 'dark:bg-brand-900/30');
+            }
             state.currentUser.tempAvatarIndex = idx;
         }
 
         async function saveProfile() {
             const newNickname = document.getElementById('profile-nickname').value.trim();
-            if (!newNickname) return alert("Bitte einen Nickname eingeben.");
+            if (!newNickname) return alert('Bitte einen Nickname eingeben.');
             const updateData = { nickname: newNickname };
 
             if (state.currentUser.tempAvatarIndex !== undefined) {
@@ -1567,10 +1727,12 @@
             }
 
             const { error } = await supabaseClient.from('profiles').update(updateData).eq('id', state.currentUser.id);
-            if (error) return alert("Fehler beim Speichern des Profils: " + error.message);
+            if (error) return alert('Fehler beim Speichern des Profils: ' + error.message);
 
             state.currentUser.nickname = newNickname;
-            const existingProfile = state.profiles.find(p => (p.email || '').toLowerCase() === state.currentUser.email.toLowerCase() || p.id === state.currentUser.id);
+            const existingProfile = state.profiles.find(p =>
+                (p.email || '').toLowerCase() === state.currentUser.email.toLowerCase() || p.id === state.currentUser.id
+            );
             if (existingProfile) {
                 existingProfile.nickname = newNickname;
                 if (updateData.avatar_index !== undefined) existingProfile.avatar_index = updateData.avatar_index;
@@ -1578,31 +1740,39 @@
             goToMain();
         }
 
-        // Sendet eine generische E-Mail-Benachrichtigung ohne Termindetails (nur Link zur Team-Übersicht)
+        // Sendet generische E-Mail- und Push-Benachrichtigungen ohne Termindetails (nur Link zur Team-Übersicht)
         async function notifyTeamMembersGeneric(team, actionType) {
             const recipients = getTeamRosterEmails(team);
             if (recipients.length === 0) return;
 
             const overviewUrl = `${window.location.origin}${window.location.pathname}#team=${team.id}`;
-            try {
-                await supabaseClient.functions.invoke('notify-team-event', {
-                    body: {
-                        teamId: team.id,
-                        action: actionType, // 'created' | 'updated'
-                        recipients,
-                        overviewUrl,
-                        genericOnly: true
-                    }
-                });
-            } catch (err) {
+
+            const emailTask = supabaseClient.functions.invoke('notify-team-event', {
+                body: {
+                    teamId: team.id,
+                    action: actionType, // 'created' | 'updated'
+                    recipients,
+                    overviewUrl,
+                    genericOnly: true
+                }
+            }).catch(err => {
                 console.warn("Hinweis: Edge Function 'notify-team-event' nicht erreichbar:", err);
-            }
+            });
+
+            const pushTask = sendPushNotification({
+                recipients,
+                title: actionType === 'created' ? 'Neuer Team-Termin' : 'Termin aktualisiert',
+                body: 'Bitte in der App zu- oder absagen.',
+                url: overviewUrl
+            });
+
+            await Promise.allSettled([emailTask, pushTask]);
         }
 
         async function handleSaveTeamEvent(e) {
             e.preventDefault();
             const team = state.teams.find(t => t.id === state.activeTeamId);
-            if (!team || !canManageTeamEvents(team)) return alert("Keine Berechtigung.");
+            if (!team || !canManageTeamEvents(team)) return alert('Keine Berechtigung.');
 
             const title = document.getElementById('ev-title').value.trim();
             const dateVal = document.getElementById('ev-date').value;
@@ -1614,12 +1784,12 @@
             const repeatWeeks = repeatWeeksEl ? parseInt(repeatWeeksEl.value, 10) || 1 : 1;
 
             if (!title || !dateVal || !hourVal || !minuteVal) {
-                return alert("Bitte Titel sowie Datum und Uhrzeit ausfüllen.");
+                return alert('Bitte Titel sowie Datum und Uhrzeit ausfüllen.');
             }
 
             const baseDate = new Date(`${dateVal}T${hourVal}:${minuteVal}:00`);
             if (isNaN(baseDate.getTime())) {
-                return alert("Ungültiges Datum oder ungültige Uhrzeit.");
+                return alert('Ungültiges Datum oder ungültige Uhrzeit.');
             }
 
             const isEdit = state.activeEventId !== null;
@@ -1662,7 +1832,7 @@
                 dbError = error;
             }
 
-            if (dbError) return alert("Termin konnte nicht gespeichert werden: " + dbError.message);
+            if (dbError) return alert('Termin konnte nicht gespeichert werden: ' + dbError.message);
 
             const actionType = (isEdit && !state.eventSeriesFromExisting) ? 'updated' : 'created';
             state.eventSeriesFromExisting = false;
@@ -1673,9 +1843,9 @@
         }
 
         async function handleDeleteTeamEvent(eventId) {
-            if (!confirm("Möchtest du diesen Termin wirklich löschen?")) return;
+            if (!confirm('Möchtest du diesen Termin wirklich löschen?')) return;
             const { error } = await supabaseClient.from('team_events').delete().eq('id', eventId);
-            if (error) return alert("Fehler beim Löschen: " + error.message);
+            if (error) return alert('Fehler beim Löschen: ' + error.message);
             await loadTrainingData();
             render();
         }
@@ -1691,7 +1861,7 @@
                     updated_at: new Date().toISOString()
                 }], { onConflict: 'event_id,user_email' });
 
-            if (error) return alert("Rückmeldung fehlgeschlagen: " + error.message);
+            if (error) return alert('Rückmeldung fehlgeschlagen: ' + error.message);
             await loadTrainingData();
             render();
         }
@@ -1710,7 +1880,7 @@
                     body
                 }]);
 
-            if (error) return alert("Kommentar konnte nicht gespeichert werden: " + error.message);
+            if (error) return alert('Kommentar konnte nicht gespeichert werden: ' + error.message);
             if (inputEl) inputEl.value = '';
             await loadTrainingData();
             render();
@@ -1718,19 +1888,19 @@
 
         async function handleAddDeputyPrompt(teamId) {
             const team = state.teams.find(t => t.id === teamId);
-            if (!team || !isTeamCoach(team)) return alert("Nur Team-Coaches dürfen Vertreter festlegen.");
-            const newEmail = prompt("E-Mail-Adresse des Stellvertreters:");
+            if (!team || !isTeamCoach(team)) return alert('Nur Team-Coaches dürfen Vertreter festlegen.');
+            const newEmail = prompt('E-Mail-Adresse des Stellvertreters:');
             if (!newEmail) return;
             const updatedDeputies = [...new Set([...(team.deputy_coaches || []), newEmail.trim()])];
             const { error } = await supabaseClient.from('teams').update({ deputy_coaches: updatedDeputies }).eq('id', teamId);
-            if (error) return alert("Fehler beim Speichern des Vertreters: " + error.message);
+            if (error) return alert('Fehler beim Speichern des Vertreters: ' + error.message);
             await loadClubsAndTeams();
             render();
         }
 
         async function handleSaveTournament(e, id) {
             e.preventDefault();
-            if (!canCreateTournament()) return alert("Nur ClubManager oder TeamCoach dürfen Turniere speichern.");
+            if (!canCreateTournament()) return alert('Nur ClubManager oder TeamCoach dürfen Turniere speichern.');
 
             const name = document.getElementById('t-name').value;
             const sport_type = document.getElementById('t-sport').value;
@@ -1743,7 +1913,12 @@
                 await supabaseClient.from('tournaments').update({ name, sport_type, registration_deadline, address, details, is_published }).eq('id', id);
             } else {
                 await supabaseClient.from('tournaments').insert([{
-                    name, sport_type, registration_deadline, address, details, is_published,
+                    name,
+                    sport_type,
+                    registration_deadline,
+                    address,
+                    details,
+                    is_published,
                     created_by: state.currentUser.id,
                     admins: [state.currentUser.email]
                 }]);
@@ -1762,7 +1937,7 @@
         function openTeamForm(teamId) {
             const ownClubs = state.clubs.filter(c => isUserClubMemberOrManager(c));
             if (!teamId && ownClubs.length === 0) {
-                return alert("Du musst zuerst Mitglied oder Manager in einem Verein sein, um ein Team anzulegen!");
+                return alert('Du musst zuerst Mitglied oder Manager in einem Verein sein, um ein Team anzulegen!');
             }
             state.activeTeamId = teamId;
             state.currentScreen = 'edit-team';
@@ -1792,8 +1967,8 @@
                     });
 
                 if (uploadError) {
-                    console.error("Storage Upload Fehler:", uploadError);
-                    alert("Logo-Upload fehlgeschlagen: " + uploadError.message);
+                    console.error('Storage Upload Fehler:', uploadError);
+                    alert('Logo-Upload fehlgeschlagen: ' + uploadError.message);
                     return;
                 }
 
@@ -1815,7 +1990,11 @@
                 const { error } = await supabaseClient
                     .from('clubs')
                     .insert([{
-                        name, zip_code, city, website_url, logo_url,
+                        name,
+                        zip_code,
+                        city,
+                        website_url,
+                        logo_url,
                         created_by: state.currentUser.id,
                         managers: [state.currentUser.email],
                         members: []
@@ -1824,8 +2003,8 @@
             }
 
             if (dbError) {
-                console.error("Datenbank Fehler beim Speichern des Vereins:", dbError);
-                alert("Verein konnte nicht gespeichert werden: " + dbError.message);
+                console.error('Datenbank Fehler beim Speichern des Vereins:', dbError);
+                alert('Verein konnte nicht gespeichert werden: ' + dbError.message);
                 return;
             }
 
@@ -1849,10 +2028,10 @@
             );
 
             if (!isAllowedClub) {
-                return alert("Du kannst Teams nur Vereinen zuordnen, bei denen du Mitglied bist.");
+                return alert('Du kannst Teams nur Vereinen zuordnen, bei denen du Mitglied bist.');
             }
             if (!sport_id) {
-                return alert("Bitte wähle eine Sportart für das Team aus.");
+                return alert('Bitte wähle eine Sportart für das Team aus.');
             }
 
             let dbError = null;
@@ -1866,7 +2045,10 @@
                 const { error } = await supabaseClient
                     .from('teams')
                     .insert([{
-                        name, description, club_id, sport_id,
+                        name,
+                        description,
+                        club_id,
+                        sport_id,
                         created_by: state.currentUser.id,
                         coaches: [state.currentUser.email],
                         members: []
@@ -1875,7 +2057,7 @@
             }
 
             if (dbError) {
-                return alert("Team konnte nicht gespeichert werden: " + dbError.message);
+                return alert('Team konnte nicht gespeichert werden: ' + dbError.message);
             }
 
             await loadClubsAndTeams();
@@ -1883,14 +2065,14 @@
         }
 
         async function handleDeleteClub(clubId) {
-            if (!confirm("Möchtest du diesen Verein wirklich löschen?")) return;
+            if (!confirm('Möchtest du diesen Verein wirklich löschen?')) return;
             await supabaseClient.from('clubs').delete().eq('id', clubId);
             await loadClubsAndTeams();
             render();
         }
 
         async function handleDeleteTeam(teamId) {
-            if (!confirm("Möchtest du dieses Team wirklich löschen?")) return;
+            if (!confirm('Möchtest du dieses Team wirklich löschen?')) return;
             await supabaseClient.from('teams').delete().eq('id', teamId);
             await loadClubsAndTeams();
             render();
@@ -1901,11 +2083,16 @@
             if (!club) return;
             const pending = [...new Set([...(club.pending_members || []), state.currentUser.email])];
             const { error } = await supabaseClient.from('clubs').update({ pending_members: pending }).eq('id', clubId);
-            if (error) {
-                console.error("Beitrittsanfrage Verein fehlgeschlagen:", error);
-                return alert("Beitrittsanfrage konnte nicht gespeichert werden (RLS-Berechtigung prüfen): " + error.message);
-            }
-            alert("Beitrittsanfrage gesendet!");
+            if (error) return alert('Beitrittsanfrage fehlgeschlagen: ' + error.message);
+
+            await sendPushNotification({
+                recipients: club.managers || [],
+                title: 'Neue Beitrittsanfrage',
+                body: 'Es liegt eine neue Beitrittsanfrage für deinen Verein vor.',
+                url: `${window.location.origin}${window.location.pathname}`
+            });
+
+            alert('Beitrittsanfrage gesendet!');
             await loadClubsAndTeams();
             render();
         }
@@ -1913,10 +2100,9 @@
         async function acceptClubMember(clubId, email) {
             const club = state.clubs.find(c => c.id === clubId);
             if (!club) return;
-            const pending = (club.pending_members || []).filter(e => e.toLowerCase() !== email.toLowerCase());
+            const pending = (club.pending_members || []).filter(e => e !== email);
             const members = [...new Set([...(club.members || []), email])];
-            const { error } = await supabaseClient.from('clubs').update({ pending_members: pending, members }).eq('id', clubId);
-            if (error) return alert("Fehler beim Annehmen des Mitglieds: " + error.message);
+            await supabaseClient.from('clubs').update({ pending_members: pending, members }).eq('id', clubId);
             await loadClubsAndTeams();
             render();
         }
@@ -1926,14 +2112,20 @@
             if (!team) return;
             const pending = [...new Set([...(team.pending_members || []), state.currentUser.email])];
             const { error } = await supabaseClient.from('teams').update({ pending_members: pending }).eq('id', teamId);
-            if (error) {
-                console.error("Team-Beitrittsanfrage fehlgeschlagen:", error);
-                return alert("Team-Beitrittsanfrage konnte nicht gespeichert werden: " + error.message);
-            }
-            alert("Team-Beitrittsanfrage gesendet!");
+            if (error) return alert('Team-Beitrittsanfrage fehlgeschlagen: ' + error.message);
+
+            await sendPushNotification({
+                recipients: [...(team.coaches || []), ...(team.deputy_coaches || [])],
+                title: 'Neue Team-Anfrage',
+                body: 'Es liegt eine neue Beitrittsanfrage für dein Team vor.',
+                url: `${window.location.origin}${window.location.pathname}`
+            });
+
+            alert('Team-Beitrittsanfrage gesendet!');
             await loadClubsAndTeams();
             render();
         }
+
         async function acceptTeamMember(teamId, email) {
             const team = state.teams.find(t => t.id === teamId);
             if (!team) return;
@@ -1951,7 +2143,7 @@
         }
 
         async function handleAddManagerPrompt(clubId) {
-            const newEmail = prompt("E-Mail-Adresse des neuen Vereinsmanagers:");
+            const newEmail = prompt('E-Mail-Adresse des neuen Vereinsmanagers:');
             if (!newEmail) return;
             const club = state.clubs.find(c => c.id === clubId);
             if (!club) return;
@@ -1966,7 +2158,9 @@
             document.getElementById('modal-content').innerHTML = type === 'privacy' ? '<h3>Datenschutz</h3>' : '<h3>Impressum</h3>';
         }
 
-        function closeModal() { document.getElementById('modal-container').classList.add('hidden'); }
+        function closeModal() {
+            document.getElementById('modal-container').classList.add('hidden');
+        }
 
         window.addEventListener('DOMContentLoaded', initApp);
     </script>
