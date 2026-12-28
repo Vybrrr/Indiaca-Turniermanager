@@ -5,8 +5,8 @@
     DATEI: SiteAdmin.html
     BESCHREIBUNG: Zentrale Verwaltungsoberfläche für Site-Admins
                   (Nutzerübersicht, Sperren/Entsperren über `is_banned`,
-                   Schnellzugriff auf Release Notes & Haupt-App,
-                   Push-Benachrichtigungs-Diagnose / Test-Push via `send-push`)
+                   HTML-Escaping, Auth-Listener, Logout-Button,
+                   Schnellzugriff auf Release Notes & Haupt-App)
     ========================================================================
 -->
 <!DOCTYPE html>
@@ -30,7 +30,7 @@
                     }
                 }
             }
-        }
+        };
     </script>
 </head>
 <body class="bg-gray-50 dark:bg-gray-900 text-gray-800 dark:text-gray-100 font-sans min-h-screen flex flex-col justify-between transition-colors duration-200">
@@ -50,14 +50,14 @@
             <span>•</span>
             <a href="./ReleaseNotes.html" class="hover:underline">Release Notes</a>
             <span>•</span>
-            <span class="text-[11px] font-semibold text-brand-600 dark:text-brand-400">SiteAdmin v1.1.0</span>
+            <span class="text-[11px] font-semibold text-brand-600 dark:text-brand-400">SiteAdmin v1.1</span>
         </div>
         <p class="mt-1">© 2026 Indiaca Turnier Manager</p>
     </footer>
 
     <script>
         // =====================================================================
-        // PROZESSSCHRITT 1: KONFIGURATION & STATE
+        // PROZESSSCHRITT 1: KONFIGURATION, HELPER & STATE
         // =====================================================================
         const SUPABASE_URL = 'https://tmwbxykmzmhoszmvxpxe.supabase.co';
         const SUPABASE_ANON_KEY = 'sb_publishable_LEgAIw7A8z6Ad773wrfetw_b2Z0NruV';
@@ -73,9 +73,20 @@
             statusFilter: 'all', // 'all' | 'active' | 'banned'
             darkMode: localStorage.getItem('vtm_dark') === 'true',
             feedbackMessage: null,
-            feedbackType: 'success', // 'success' | 'error'
-            pushTestSending: false
+            feedbackType: 'success' // 'success' | 'error'
         };
+
+        let authListenerInitialized = false;
+        let isCheckingSession = false;
+
+        function escapeHtml(value) {
+            return String(value ?? '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
 
         function applyTheme() {
             if (state.darkMode) document.documentElement.classList.add('dark');
@@ -90,48 +101,109 @@
         }
 
         // =====================================================================
-        // PROZESSSCHRITT 2: SESSION, ADMIN-PRÜFUNG & NUTZERDATEN LADEN
+        // PROZESSSCHRITT 2: SESSION, AUTH-LISTENER, ADMIN-PRÜFUNG & DATEN
         // =====================================================================
+        function registerAuthListener() {
+            if (authListenerInitialized) return;
+            authListenerInitialized = true;
+
+            supabaseClient.auth.onAuthStateChange(async (event, session) => {
+                if (event === 'SIGNED_OUT' || !session || !session.user) {
+                    state.user = null;
+                    state.profile = null;
+                    state.profiles = [];
+                    state.status = 'unauthenticated';
+                    render();
+                    return;
+                }
+
+                if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') {
+                    await evaluateSession(session);
+                }
+            });
+        }
+
+        async function evaluateSession(session) {
+            if (isCheckingSession) return;
+            isCheckingSession = true;
+
+            try {
+                if (!session || !session.user) {
+                    state.user = null;
+                    state.profile = null;
+                    state.profiles = [];
+                    state.status = 'unauthenticated';
+                    render();
+                    return;
+                }
+
+                state.user = session.user;
+
+                const { data: ownProfile, error: profileError } = await supabaseClient
+                    .from('profiles')
+                    .select('id, email, nickname, is_site_admin, is_banned')
+                    .eq('id', session.user.id)
+                    .single();
+
+                if (profileError || !ownProfile) {
+                    state.profile = null;
+                    state.profiles = [];
+                    state.status = 'forbidden';
+                    render();
+                    return;
+                }
+
+                state.profile = ownProfile;
+
+                if (ownProfile.is_banned === true) {
+                    state.profiles = [];
+                    state.status = 'banned';
+                    render();
+                    return;
+                }
+
+                if (ownProfile.is_site_admin !== true) {
+                    state.profiles = [];
+                    state.status = 'forbidden';
+                    render();
+                    return;
+                }
+
+                await loadProfiles();
+                state.status = 'ready';
+                render();
+            } finally {
+                isCheckingSession = false;
+            }
+        }
+
         async function initSiteAdmin() {
             applyTheme();
-            const { data: { session }, error: sessionError } = await supabaseClient.auth.getSession();
+            registerAuthListener();
 
-            if (sessionError || !session || !session.user) {
+            const { data: { session }, error: sessionError } = await supabaseClient.auth.getSession();
+            if (sessionError) {
                 state.status = 'unauthenticated';
                 render();
                 return;
             }
 
-            state.user = session.user;
+            await evaluateSession(session);
+        }
 
-            const { data: ownProfile, error: profileError } = await supabaseClient
-                .from('profiles')
-                .select('id, email, nickname, is_site_admin, is_banned')
-                .eq('id', session.user.id)
-                .single();
-
-            if (profileError || !ownProfile) {
-                state.status = 'forbidden';
+        async function logout() {
+            state.feedbackMessage = null;
+            const { error } = await supabaseClient.auth.signOut();
+            if (error) {
+                state.feedbackType = 'error';
+                state.feedbackMessage = 'Abmelden fehlgeschlagen: ' + error.message;
                 render();
                 return;
             }
-
-            state.profile = ownProfile;
-
-            if (ownProfile.is_banned === true) {
-                state.status = 'banned';
-                render();
-                return;
-            }
-
-            if (ownProfile.is_site_admin !== true) {
-                state.status = 'forbidden';
-                render();
-                return;
-            }
-
-            await loadProfiles();
-            state.status = 'ready';
+            state.user = null;
+            state.profile = null;
+            state.profiles = [];
+            state.status = 'unauthenticated';
             render();
         }
 
@@ -164,7 +236,7 @@
                 return;
             }
 
-            if (targetUserId === state.user.id && nextBannedState === true) {
+            if (targetUserId === state.user?.id && nextBannedState === true) {
                 state.feedbackType = 'error';
                 state.feedbackMessage = 'Du kannst dein eigenes SiteAdmin-Konto nicht sperren.';
                 render();
@@ -200,82 +272,6 @@
             render();
         }
 
-        // =====================================================================
-        // PROZESSSCHRITT 3b: WEB-PUSH DIAGNOSE / TEST-PUSH (`send-push`)
-        // =====================================================================
-       async function sendPushNotification({ recipients = [], title, body, url = './', testSelf = false, includeSelf = false }) {
-            try {
-                const { data, error } = await supabaseClient.functions.invoke('send-push', {
-                    body: { recipients, title, body, url, testSelf, includeSelf }
-                });
-                if (error) {
-                    let status = null;
-                    let detail = error.message || 'Unbekannter Fehler';
-                    if (error.context && typeof error.context.text === 'function') {
-                        status = error.context.status ?? null;
-                        try {
-                            const res = typeof error.context.clone === 'function' ? error.context.clone() : error.context;
-                            const rawBody = (await res.text()).slice(0, 300);
-                            if (rawBody) {
-                                try {
-                                    const parsed = JSON.parse(rawBody);
-                                    detail = parsed.error || parsed.message || parsed.msg || rawBody;
-                                    if (parsed.detail) detail += ` (${parsed.detail})`;
-                                } catch {
-                                    detail = rawBody;
-                                }
-                            }
-                        } catch {
-                            // Fallback auf error.message
-                        }
-                    }
-                    detail = String(detail).replace(/</g, '&lt;').replace(/>/g, '&gt;');
-                    const enrichedError = new Error(status ? `HTTP ${status}: ${detail}` : detail);
-                    console.warn('Push-Versand Fehler:', { status, detail, error });
-                    return { error: enrichedError };
-                }
-                return { data };
-            } catch (err) {
-                console.warn('Edge Function send-push nicht erreichbar:', err);
-                return { error: err };
-            }
-        }
-
-        async function sendTestPushNotification() {
-            if (state.pushTestSending) return;
-            state.pushTestSending = true;
-            state.feedbackMessage = null;
-            render();
-
-            const targetUrl = new URL('./index.html', window.location.href).href;
-            const { data, error } = await sendPushNotification({
-                testSelf: true,
-                title: 'Test-Benachrichtigung',
-                body: 'Web Push funktioniert auf deinem Gerät!',
-                url: targetUrl
-            });
-
-            state.pushTestSending = false;
-
-            if (error) {
-                state.feedbackType = 'error';
-                state.feedbackMessage = 'Test-Push fehlgeschlagen: ' + (error.message || 'Edge Function „send-push“ nicht erreichbar (siehe Browser-Konsole).');
-                render();
-                return;
-            }
-
-            if (!data || data.matchedDevices === 0) {
-                state.feedbackType = 'error';
-                state.feedbackMessage = 'Kein registriertes Gerät für deinen Account gefunden. Bitte zuerst in der App (Profil) die Push-Benachrichtigungen aktivieren.';
-                render();
-                return;
-            }
-
-            state.feedbackType = data.failed > 0 && data.sent === 0 ? 'error' : 'success';
-            state.feedbackMessage = `Test-Push abgeschlossen – Gesendet: ${data.sent} | Abgelaufen entfernt: ${data.removed} | Fehler: ${data.failed}`;
-            render();
-        }
-
         function updateSearchQuery(value) {
             state.searchQuery = value || '';
             render();
@@ -291,6 +287,8 @@
         // =====================================================================
         function renderHeader() {
             const displayName = state.profile?.nickname || state.user?.email || '';
+            const showLogout = Boolean(state.user);
+
             return `
                 <header class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 px-6 py-4 rounded-2xl shadow-sm flex flex-wrap justify-between items-center gap-3">
                     <div class="flex items-center gap-3 flex-wrap">
@@ -300,7 +298,8 @@
                         ${state.profile?.is_site_admin ? `<span class="text-[11px] px-2.5 py-0.5 rounded-full bg-brand-100 text-brand-800 dark:bg-brand-900/40 dark:text-brand-300 font-semibold">SiteAdmin</span>` : ''}
                     </div>
                     <div class="flex items-center gap-3">
-                        ${displayName ? `<span class="text-xs text-gray-500 dark:text-gray-400">${displayName}</span>` : ''}
+                        ${displayName ? `<span class="text-xs text-gray-500 dark:text-gray-400">${escapeHtml(displayName)}</span>` : ''}
+                        ${showLogout ? `<button onclick="logout()" class="px-3 py-1.5 text-xs bg-red-50 hover:bg-red-100 dark:bg-red-900/30 dark:hover:bg-red-900/50 text-red-600 dark:text-red-300 rounded-xl font-medium transition">Abmelden</button>` : ''}
                         <button onclick="toggleDarkMode()" class="p-2 rounded-xl bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600 transition text-xs font-medium">
                             ${state.darkMode ? '☀️ Day' : '🌙 Night'}
                         </button>
@@ -318,7 +317,7 @@
                         ? 'bg-rose-50 dark:bg-rose-900/20 border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200'
                         : 'bg-emerald-50 dark:bg-emerald-900/20 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
                 }">
-                    ${state.feedbackMessage}
+                    ${escapeHtml(state.feedbackMessage)}
                 </div>
             `;
         }
@@ -357,7 +356,7 @@
                     <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
                         <input
                             type="text"
-                            value="${state.searchQuery.replace(/"/g, '&quot;')}"
+                            value="${escapeHtml(state.searchQuery)}"
                             oninput="updateSearchQuery(this.value)"
                             placeholder="Suche nach Nickname oder E-Mail..."
                             class="w-full sm:w-80 px-3.5 py-2 border rounded-xl dark:bg-gray-700 dark:border-gray-600 text-xs focus:outline-none focus:ring-2 focus:ring-brand-500"
@@ -386,13 +385,14 @@
                                         <td colspan="5" class="py-6 px-4 text-center text-gray-500">Keine passenden Nutzer gefunden.</td>
                                     </tr>
                                 ` : filtered.map(p => {
-                                    const isSelf = p.id === state.user.id;
+                                    const isSelf = p.id === state.user?.id;
                                     const isBanned = p.is_banned === true;
                                     const isAdmin = p.is_site_admin === true;
+                                    const safeId = escapeHtml(p.id);
                                     return `
                                         <tr class="hover:bg-gray-50/70 dark:hover:bg-gray-700/30">
-                                            <td class="py-3 px-4 font-semibold">${p.nickname || '-'}</td>
-                                            <td class="py-3 px-4 text-gray-600 dark:text-gray-300">${p.email || '-'}</td>
+                                            <td class="py-3 px-4 font-semibold">${escapeHtml(p.nickname || '-')}</td>
+                                            <td class="py-3 px-4 text-gray-600 dark:text-gray-300">${escapeHtml(p.email || '-')}</td>
                                             <td class="py-3 px-4">
                                                 ${isAdmin
                                                     ? `<span class="px-2 py-0.5 rounded-full bg-brand-100 text-brand-800 dark:bg-brand-900/40 dark:text-brand-300 font-semibold">SiteAdmin</span>`
@@ -409,9 +409,9 @@
                                                 ${isSelf ? `
                                                     <span class="text-[11px] text-gray-400 italic">Eigenes Konto</span>
                                                 ` : isBanned ? `
-                                                    <button onclick="toggleUserBan('${p.id}', false)" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-medium transition">Entsperren</button>
+                                                    <button onclick="toggleUserBan('${safeId}', false)" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-medium transition">Entsperren</button>
                                                 ` : `
-                                                    <button onclick="toggleUserBan('${p.id}', true)" class="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-medium transition">Sperren</button>
+                                                    <button onclick="toggleUserBan('${safeId}', true)" class="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-medium transition">Sperren</button>
                                                 `}
                                             </td>
                                         </tr>
@@ -426,33 +426,11 @@
 
         function renderSupportSection() {
             return `
-                <section class="bg-white dark:bg-gray-800 p-6 rounded-2xl border border-gray-200 dark:border-gray-700 shadow-sm space-y-4">
-                    <div>
-                        <h2 class="text-base font-bold">Weitere Support-Werkzeuge</h2>
-                        <p class="text-xs text-gray-500 dark:text-gray-400">
-                            Release Notes werden direkt auf der <a href="./ReleaseNotes.html" class="text-brand-600 dark:text-brand-400 hover:underline font-medium">Release-Notes-Seite</a> gepflegt.
-                        </p>
-                    </div>
-                    <div class="pt-4 border-t border-gray-200 dark:border-gray-700 flex flex-wrap items-center justify-between gap-3">
-                        <div class="space-y-1">
-                            <h3 class="text-sm font-semibold">Web-Push Diagnose</h3>
-                            <p class="text-xs text-gray-500 dark:text-gray-400">
-                                Sendet über die Edge Function <code>send-push</code> eine Test-Benachrichtigung an alle für dein Konto registrierten Geräte.
-                            </p>
-                        </div>
-                        <button
-                            type="button"
-                            onclick="sendTestPushNotification()"
-                            ${state.pushTestSending ? 'disabled' : ''}
-                            class="px-4 py-2 rounded-xl text-xs font-medium shadow transition ${
-                                state.pushTestSending
-                                    ? 'bg-gray-300 dark:bg-gray-600 text-gray-500 dark:text-gray-300 cursor-not-allowed'
-                                    : 'bg-brand-600 hover:bg-brand-700 text-white'
-                            }"
-                        >
-                            ${state.pushTestSending ? 'Sende Test-Push…' : '🔔 Test-Push an mich senden'}
-                        </button>
-                    </div>
+                <section class="bg-white dark:bg-gray-800 p-6 rounded-2xl border border-gray-200 dark:border-gray-700 shadow-sm space-y-2">
+                    <h2 class="text-base font-bold">Weitere Support-Werkzeuge</h2>
+                    <p class="text-xs text-gray-500 dark:text-gray-400">
+                        Hier können bei Bedarf weitere Support-Aktionen ergänzt werden – Release Notes werden direkt auf der <a href="./ReleaseNotes.html" class="text-brand-600 dark:text-brand-400 hover:underline font-medium">Release-Notes-Seite</a> gepflegt.
+                    </p>
                 </section>
             `;
         }
@@ -463,6 +441,7 @@
             if (state.status === 'unauthenticated') {
                 app.innerHTML = `
                     ${renderHeader()}
+                    ${renderFeedbackBanner()}
                     <main class="bg-white dark:bg-gray-800 p-8 rounded-2xl border border-gray-200 dark:border-gray-700 shadow-sm text-center space-y-4">
                         <h2 class="text-lg font-bold">Anmeldung erforderlich</h2>
                         <p class="text-xs text-gray-500 dark:text-gray-400">Dieser Bereich steht nur angemeldeten Site-Admins zur Verfügung.</p>
@@ -475,6 +454,7 @@
             if (state.status === 'banned') {
                 app.innerHTML = `
                     ${renderHeader()}
+                    ${renderFeedbackBanner()}
                     <main class="bg-white dark:bg-gray-800 p-8 rounded-2xl border border-rose-200 dark:border-rose-800 shadow-sm text-center space-y-2">
                         <h2 class="text-lg font-bold text-rose-600">Zugang gesperrt</h2>
                         <p class="text-xs text-gray-500 dark:text-gray-400">Dein Konto ist derzeit gesperrt.</p>
@@ -486,6 +466,7 @@
             if (state.status === 'forbidden') {
                 app.innerHTML = `
                     ${renderHeader()}
+                    ${renderFeedbackBanner()}
                     <main class="bg-white dark:bg-gray-800 p-8 rounded-2xl border border-amber-200 dark:border-amber-800 shadow-sm text-center space-y-3">
                         <h2 class="text-lg font-bold">Zugriff nur für Site-Admins</h2>
                         <p class="text-xs text-gray-500 dark:text-gray-400">Dein Konto besitzt keine SiteAdmin-Berechtigung für diese Verwaltungsoberfläche.</p>
