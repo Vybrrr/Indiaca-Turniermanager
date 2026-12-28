@@ -13,6 +13,7 @@
                   + Terminformular: Titel "Training" vorbelegt, 15-Min.-Takt & Serienplanung (2–10 Wochen)
                   + Footer-Versionsnummer als Link auf ReleaseNotes.html & Day/Night-Toggle neben Abmelden
                   + PWA-Meta-Tags, Web-Push-Opt-in im Profil & Push-Versand via `send-push` (v6.16)
+                  + SiteAdmin-Link im Header (`is_site_admin`) & Sperrprüfung (`is_banned`)
                   + Code-, Kommentar- & Einrückungsbereinigung (v6.16)
     ========================================================================
 -->
@@ -82,7 +83,7 @@
         const SUPABASE_ANON_KEY = 'sb_publishable_LEgAIw7A8z6Ad773wrfetw_b2Z0NruV';
 
         // Öffentlicher VAPID-Schlüssel (87 Zeichen, URL-sicheres Base64 ohne "=" — niemals den Private Key hier eintragen!)
-        const VAPID_PUBLIC_KEY = 'BA-bYsqDwZBnpKFmSlQqeTm8C2BQo4cLU1wCgCuwTrG7LWv_Cu24yJysOpIolgnjq9Fp-8IByAsQhu7DY-Crp7Y';
+        const VAPID_PUBLIC_KEY = 'DEIN_VAPID_PUBLIC_KEY_HIER_EINSETZEN';
 
         const supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
@@ -413,7 +414,8 @@
             const { data: { session } } = await supabaseClient.auth.getSession();
 
             if (session) {
-                await loadUserData(session.user);
+                const isAllowed = await loadUserData(session.user);
+                if (!isAllowed) return;
                 await loadAllProfiles();
                 await loadTournaments();
                 await loadClubsAndTeams();
@@ -443,18 +445,33 @@
                     id: authUser.id,
                     email: authUser.email,
                     avatar_index: 0,
-                    nickname: authUser.email.split('@')[0]
+                    nickname: authUser.email.split('@')[0],
+                    is_site_admin: false,
+                    is_banned: false
                 };
                 await supabaseClient.from('profiles').insert([newProfile]);
                 profile = newProfile;
             }
+
+            if (profile.is_banned === true) {
+                await supabaseClient.auth.signOut();
+                state.currentUser = null;
+                state.currentScreen = 'auth';
+                alert('Dein Konto wurde gesperrt. Bitte wende dich an den Administrator.');
+                render();
+                return false;
+            }
+
             state.currentUser = {
                 id: authUser.id,
                 email: authUser.email,
                 nickname: profile.nickname || authUser.email.split('@')[0],
                 selectedAvatarIndex: profile.avatar_index || 0,
-                avatar: AVATARS[profile.avatar_index || 0]
+                avatar: AVATARS[profile.avatar_index || 0],
+                is_site_admin: profile.is_site_admin === true,
+                is_banned: profile.is_banned === true
             };
+            return true;
         }
 
         async function loadAllProfiles() {
@@ -659,6 +676,7 @@
                         <button onclick="goToTournaments()" class="px-3 py-2 text-xs bg-gray-100 dark:bg-gray-700 rounded-xl font-medium">Turniere</button>
                         <button onclick="goToProfile()" class="px-3 py-2 text-xs bg-gray-100 dark:bg-gray-700 rounded-xl font-medium">Profil</button>
                         ${allowTournamentCreate ? `<button onclick="goToCreateTournament()" class="px-3 py-2 text-xs bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-medium shadow">+ Turnier</button>` : ''}
+                        ${state.currentUser?.is_site_admin ? `<a href="./SiteAdmin.html" class="px-3 py-2 text-xs bg-amber-600 hover:bg-amber-700 text-white rounded-xl font-medium shadow transition">🛠️ SiteAdmin</a>` : ''}
                     </div>
                     <div class="flex items-center gap-3">
                         <div class="w-9 h-9 rounded-full bg-gray-100 dark:bg-gray-700 overflow-hidden border border-gray-200 dark:border-gray-600 flex items-center justify-center">
